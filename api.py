@@ -45,6 +45,7 @@ class CheckoutRequest(BaseModel):
     """A complete trolley submitted as one order."""
     model_config = ConfigDict(extra="forbid")
     items: list[TrolleyItemRequest] = Field(min_length=1, max_length=20)
+    idempotency_key: str | None = Field(default=None, min_length=16, max_length=128)
 
 
 class TrackingRequest(BaseModel):
@@ -132,6 +133,7 @@ def create_app(database_path=DATABASE_PATH):
                 [item.model_dump() for item in request.items],
                 database_path,
                 customer_id=user['id'] if user else None,
+                idempotency_key=request.idempotency_key,
             )
         except ItemNotFoundError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error

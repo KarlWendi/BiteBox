@@ -114,6 +114,18 @@ def initialise_database(database_path=DATABASE_PATH):
                     UNIQUE(order_id, item_id)
                 )
             """)
+            # A checkout may be submitted more than once when a customer
+            # double-clicks or a browser retries a request after a timeout.
+            # Store only a hash of the client token so replay protection does
+            # not create another secret-bearing column in the database.
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS checkout_tokens (
+                    token_hash TEXT PRIMARY KEY,
+                    order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+                    customer_id INTEGER REFERENCES users(id),
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
 
             if "item_id" in order_columns:
                 connection.execute("""
@@ -179,10 +191,16 @@ def place_order(item_id, quantity, database_path=DATABASE_PATH, *, customer_id=N
     }
 
 
-def checkout(items, database_path=DATABASE_PATH, *, customer_id=None):
+def checkout(items, database_path=DATABASE_PATH, *, customer_id=None, idempotency_key=None):
     """Validate and save a complete trolley as one atomic order."""
     if type(items) is not list or not items:
         raise ValueError("The trolley must contain at least one item.")
+    if idempotency_key is not None:
+        if not isinstance(idempotency_key, str):
+            raise ValueError("The checkout token must be text.")
+        idempotency_key = idempotency_key.strip()
+        if not 16 <= len(idempotency_key) <= 128:
+            raise ValueError("The checkout token must contain 16–128 characters.")
 
     combined = {}
     for entry in items:
@@ -199,6 +217,37 @@ def checkout(items, database_path=DATABASE_PATH, *, customer_id=None):
     try:
         with connection:
             connection.execute("BEGIN IMMEDIATE")
+            token_hash = hashlib.sha256(idempotency_key.encode()).hexdigest() if idempotency_key else None
+            if token_hash:
+                existing = connection.execute(
+                    "SELECT order_id, customer_id FROM checkout_tokens WHERE token_hash = ?",
+                    (token_hash,),
+                ).fetchone()
+                if existing:
+                    if existing["customer_id"] != customer_id:
+                        raise ValueError("This checkout request has already been used.")
+                    existing_order = connection.execute(
+                        "SELECT * FROM orders WHERE id = ?", (existing["order_id"],)
+                    ).fetchone()
+                    item_rows = connection.execute("""
+                        SELECT order_items.item_id,
+                               COALESCE(order_items.product_name, products.name) AS name,
+                               order_items.quantity, order_items.unit_price_pence,
+                               order_items.total_pence
+                        FROM order_items
+                        JOIN products ON products.id = order_items.item_id
+                        WHERE order_items.order_id = ?
+                        ORDER BY order_items.id
+                    """, (existing["order_id"],)).fetchall()
+                    return {
+                        "order_id": existing_order["id"],
+                        "total_pence": existing_order["total_pence"],
+                        "status": existing_order["status"],
+                        "items": [dict(row) for row in item_rows],
+                        # The idempotency key doubles as the guest tracking
+                        # code, allowing a safe retry to keep tracking.
+                        "tracking_code": idempotency_key,
+                    }
             lines = []
             for item_id, quantity in combined.items():
                 product = connection.execute(
@@ -220,12 +269,19 @@ def checkout(items, database_path=DATABASE_PATH, *, customer_id=None):
                 })
 
             total = sum(line["total_pence"] for line in lines)
-            tracking_code = secrets.token_urlsafe(32)
+            # Reusing the idempotency key as the tracking code means a guest
+            # can still track an order if the original response was lost.
+            tracking_code = idempotency_key or secrets.token_urlsafe(32)
             result = connection.execute(
                 "INSERT INTO orders (total_pence, tracking_hash, customer_id) VALUES (?, ?, ?)",
                 (total, hashlib.sha256(tracking_code.encode()).hexdigest(), customer_id),
             )
             order_id = result.lastrowid
+            if token_hash:
+                connection.execute(
+                    "INSERT INTO checkout_tokens (token_hash, order_id, customer_id) VALUES (?, ?, ?)",
+                    (token_hash, order_id, customer_id),
+                )
             for line in lines:
                 connection.execute("""
                     UPDATE products SET stock = stock - ? WHERE id = ?

@@ -158,9 +158,17 @@ class AccountWebsiteTests(unittest.TestCase):
 
     def login(self, username, password=PASSWORD):
         self.open_account()
-        self.fill('Account username or email', username)
-        self.fill('Account password', password)
-        self.click('Sign in')
+        if username in {'owner', 'invitedadmin', 'secondadmin', 'correctedadmin'}:
+            self.app.session_state['sign_in_role_selector'] = 'Administrator Sign In'
+            self.app.session_state['sign_in_role'] = 'admin'
+            self.app.run()
+            self.fill('Admin username or email', username)
+            self.fill('Admin password', password)
+            self.click('Sign in as Administrator')
+        else:
+            self.fill('Account username or email', username)
+            self.fill('Account password', password)
+            self.click('Sign in')
 
     def open_registration(self):
         self.open_account()
@@ -379,7 +387,7 @@ class AccountWebsiteTests(unittest.TestCase):
         self.fill('Admin username or email', 'customer1')
         self.fill('Admin password', PASSWORD)
         self.click('Sign in as Administrator')
-        self.assertTrue(any('access denied' in err.value.lower() for err in self.app.error))
+        self.assertTrue(any('administrator accounts only' in err.value.lower() for err in self.app.error))
         self.assertNotIn('account_session', self.app.session_state)
 
         # Now sign in with real administrator credentials

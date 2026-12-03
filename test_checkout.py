@@ -39,6 +39,17 @@ class CheckoutDatabaseTests(unittest.TestCase):
         self.assertEqual(order["items"][0]["quantity"], 3)
         self.assertEqual(get_menu(self.path)[0]["stock"], 17)
 
+    def test_repeated_checkout_token_returns_original_order(self):
+        first = checkout([{"item_id": 1, "quantity": 2}], self.path,
+                         idempotency_key="checkout-token-123456")
+        retry = checkout([{"item_id": 1, "quantity": 2}], self.path,
+                         idempotency_key="checkout-token-123456")
+
+        self.assertEqual(retry["order_id"], first["order_id"])
+        self.assertEqual(retry["tracking_code"], "checkout-token-123456")
+        self.assertEqual(get_menu(self.path)[0]["stock"], 18)
+        self.assertEqual(len(get_orders(self.path)), 1)
+
     def test_failed_trolley_changes_nothing(self):
         before = get_menu(self.path)
         with self.assertRaisesRegex(ValueError, "Insufficient stock"):
@@ -132,6 +143,20 @@ class CheckoutApiTests(unittest.TestCase):
         menu = self.client.get("/menu").json()
         self.assertEqual(menu[0]["stock"], 20)
         self.assertEqual(menu[1]["stock"], 30)
+
+    def test_checkout_idempotency_prevents_duplicate_order(self):
+        body = {
+            "items": [{"item_id": 1, "quantity": 2}],
+            "idempotency_key": "api-checkout-token-123456",
+        }
+        first = self.client.post("/checkout", json=body)
+        retry = self.client.post("/checkout", json=body)
+
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(retry.status_code, 201)
+        self.assertEqual(retry.json()["order_id"], first.json()["order_id"])
+        self.assertEqual(self.client.get("/menu").json()[0]["stock"], 18)
+        self.assertEqual(len(self.client.get("/orders").json()), 1)
 
 
 if __name__ == "__main__":

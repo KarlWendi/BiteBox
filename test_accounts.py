@@ -142,6 +142,27 @@ class AccountTests(unittest.TestCase):
         # Also test login with email
         self.assertEqual(self.client.get('/auth/me', headers=self.login('alice@example.com')).json()['id'], user['id'])
 
+    def test_role_specific_login_endpoints_enforce_account_type(self):
+        self.register('customer')
+
+        customer_login = self.client.post('/auth/customer-login', json={
+            'username': 'customer', 'password': PASSWORD
+        })
+        admin_login = self.client.post('/auth/admin-login', json={
+            'username': 'customer', 'password': PASSWORD
+        })
+        owner_customer_login = self.client.post('/auth/customer-login', json={
+            'username': 'owner', 'password': PASSWORD
+        })
+        owner_admin_login = self.client.post('/auth/admin-login', json={
+            'username': 'owner', 'password': PASSWORD
+        })
+
+        self.assertEqual(customer_login.status_code, 200)
+        self.assertEqual(admin_login.status_code, 403)
+        self.assertEqual(owner_customer_login.status_code, 403)
+        self.assertEqual(owner_admin_login.status_code, 200)
+
     def test_order_history_is_owned_and_persistent(self):
         self.register('alice')
         self.register('bob')

@@ -282,7 +282,7 @@ def show_account():
                 password = st.text_input('Account password', type='password')
                 if st.form_submit_button('Sign in', type='primary'):
                     try:
-                        session = web_client.request_api('POST', '/auth/login', json={'username': username, 'password': password})
+                        session = web_client.request_api('POST', '/auth/customer-login', json={'username': username, 'password': password})
                     except APIError as error:
                         if 'Email not verified' in str(error):
                             st.session_state['pending_verification_email'] = username.strip()
@@ -319,7 +319,7 @@ def show_account():
                 admin_password = st.text_input('Admin password', type='password', key='admin_login_password')
                 if st.form_submit_button('Sign in as Administrator', type='primary'):
                     try:
-                        session = web_client.request_api('POST', '/auth/login', json={'username': admin_username, 'password': admin_password})
+                        session = web_client.request_api('POST', '/auth/admin-login', json={'username': admin_username, 'password': admin_password})
                     except APIError as error:
                         if 'Email not verified' in str(error):
                             st.session_state['pending_verification_email'] = admin_username.strip()
@@ -330,15 +330,11 @@ def show_account():
                         else:
                             st.error(str(error))
                     else:
-                        user_role = session.get('user', {}).get('role')
-                        if user_role not in ('admin', 'staff'):
-                            st.error('Access denied: This account has Customer privileges. Please use the Customer Sign In option.')
-                        else:
-                            st.session_state['account_session'] = session
-                            st.session_state.pop('staff_auth', None)
-                            st.session_state.pop('staff_expires', None)
-                            st.session_state['account_notice'] = f"Welcome back, {session['user']['name']}! Administrator controls loaded."
-                            st.rerun()
+                        st.session_state['account_session'] = session
+                        st.session_state.pop('staff_auth', None)
+                        st.session_state.pop('staff_expires', None)
+                        st.session_state['account_notice'] = f"Welcome back, {session['user']['name']}! Administrator controls loaded."
+                        st.rerun()
 
             col_admin_pw, col_admin_vf = st.columns(2)
             with col_admin_pw:

@@ -489,8 +489,7 @@ def account_router():
                 connection.execute('UPDATE users SET email_verified = 1 WHERE id = ?', (user['id'],))
             return {'verified': True, 'message': 'Email verified successfully. You may now sign in.'}
 
-    @router.post('/auth/login')
-    def login(credentials: LoginRequest, request: Request):
+    def login_account(credentials: LoginRequest, request: Request, expected_role=None):
         identifier = credentials.username.strip().lower()
         with closing(connect(request.app.state.database_path)) as connection:
             address = request.client.host if request.client else 'unknown'
@@ -501,6 +500,9 @@ def account_router():
                 raise HTTPException(401, 'Incorrect username or password.')
             if not user['email_verified']:
                 raise HTTPException(401, 'Email not verified. Please verify your email before signing in.')
+            if expected_role and user['role'] != expected_role:
+                role_name = 'customer' if expected_role == 'customer' else 'administrator'
+                raise HTTPException(403, f'This sign-in is for {role_name} accounts only.')
             token = secrets.token_urlsafe(32)
             expires = time.time() + SESSION_SECONDS
             with connection:
@@ -509,6 +511,19 @@ def account_router():
                 connection.execute('INSERT INTO sessions VALUES (?, ?, ?)',
                                    (hashlib.sha256(token.encode()).hexdigest(), user['id'], expires))
             return {'token': token, 'expires_at': expires, 'user': public_user(user)}
+
+    @router.post('/auth/login')
+    def login(credentials: LoginRequest, request: Request):
+        """Compatibility login for existing API clients."""
+        return login_account(credentials, request)
+
+    @router.post('/auth/customer-login')
+    def customer_login(credentials: LoginRequest, request: Request):
+        return login_account(credentials, request, expected_role='customer')
+
+    @router.post('/auth/admin-login')
+    def admin_login(credentials: LoginRequest, request: Request):
+        return login_account(credentials, request, expected_role='admin')
 
     @router.get('/auth/me')
     def me(user=Depends(require_account)):

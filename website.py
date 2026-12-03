@@ -1,5 +1,6 @@
 """Public Streamlit storefront for the takeaway ordering simulator."""
 import os
+import secrets
 import streamlit as st
 from menu import format_price
 from tracking_ui import show_tracking, show_staff
@@ -378,11 +379,19 @@ with trolley_column:
                 if st.button(f"Remove {item['name']}",key=f"remove-{product_id}",width="stretch"):del st.session_state["trolley"][product_id];st.rerun()
         if st.button("Checkout",type="primary",width="stretch"):
             items=[{"item_id":product_id,"quantity":amount} for product_id,amount in trolley.items()]
+            signed_in_user_id = (st.session_state.get('account_session') or {}).get('user', {}).get('id')
+            checkout_signature = (signed_in_user_id, tuple((item["item_id"], item["quantity"]) for item in items))
+            if st.session_state.get("checkout_signature") != checkout_signature:
+                st.session_state["checkout_signature"] = checkout_signature
+                st.session_state["checkout_token"] = secrets.token_urlsafe(24)
+            checkout_token = st.session_state["checkout_token"]
             try:
                 with st.spinner("Placing your order with the kitchen..."):
-                    order=request_api("POST","/checkout",json={"items":items},headers=account_headers())
+                    order=request_api("POST","/checkout",json={"items":items,"idempotency_key":checkout_token},headers=account_headers())
             except APIError as error:st.error(str(error))
             else:
+                st.session_state.pop("checkout_token", None)
+                st.session_state.pop("checkout_signature", None)
                 if not st.session_state.get('account_session'):
                     st.session_state.setdefault("tracking_codes", {})[order["tracking_code"]] = order["order_id"]
                 st.session_state["trolley"]={};st.session_state["order_notice"]=(f"Order #{order['order_id']} placed with {len(order['items'])} item type(s) — {format_price(order['total_pence'])}.");st.rerun()
