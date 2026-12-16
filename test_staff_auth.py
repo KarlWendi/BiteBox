@@ -15,7 +15,10 @@ class StaffAuthDependencyTests(unittest.TestCase):
         return Request({"type": "http", "headers": headers})
 
     def test_configured_basic_credentials_are_accepted(self):
-        credentials = HTTPBasicCredentials("staff", "long-enough-password")
+        credentials = HTTPBasicCredentials.model_validate({
+            "username": "staff",
+            "password": "long-enough-password",
+        })
         with patch.dict(os.environ, {
             "TAKEAWAY_STAFF_USERNAME": "staff",
             "TAKEAWAY_STAFF_PASSWORD": "long-enough-password",
@@ -30,7 +33,10 @@ class StaffAuthDependencyTests(unittest.TestCase):
         self.assertEqual(raised.exception.status_code, 403)
 
     def test_invalid_basic_credentials_return_authentication_challenge(self):
-        credentials = HTTPBasicCredentials("staff", "wrong-password")
+        credentials = HTTPBasicCredentials.model_validate({
+            "username": "staff",
+            "password": "wrong-password",
+        })
         with patch.dict(os.environ, {
             "TAKEAWAY_STAFF_USERNAME": "staff",
             "TAKEAWAY_STAFF_PASSWORD": "long-enough-password",
