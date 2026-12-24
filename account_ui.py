@@ -502,9 +502,15 @@ def show_invitations():
         st.session_state.pop('created_invitation', None)
         created = None
     if created:
-        base = os.environ.get('TAKEAWAY_WEBSITE_URL', 'https://takeaway-ordering-demo.onrender.com/').rstrip('/') + '/'
-        st.code(base + '?' + urlencode({'admin_invite': created['token']}), language=None)
-        st.caption('Copy this link now. It is not recoverable after you sign out.')
+        raw_base = os.environ.get('TAKEAWAY_WEBSITE_URL', '').strip()
+        invite_query = '?' + urlencode({'admin_invite': created['token']})
+        if raw_base:
+            base = raw_base.rstrip('/') + '/'
+            st.code(base + invite_query, language=None)
+            st.caption('Copy this link now. It is not recoverable after you sign out.')
+        else:
+            st.code(invite_query, language=None)
+            st.caption('Copy this invitation query now, or set TAKEAWAY_WEBSITE_URL to generate a full link. It is not recoverable after you sign out.')
     for invitation in invitations:
         if invitation['used_at'] or invitation['revoked'] or invitation['expires_at'] <= time.time():
             continue

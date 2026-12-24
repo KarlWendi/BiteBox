@@ -303,8 +303,13 @@ def account_router():
         return token
 
     def send_password_reset_email(email, token):
-        base_url = os.environ.get('TAKEAWAY_WEBSITE_URL', 'https://takeaway-ordering-demo.onrender.com/').rstrip('/') + '/'
-        reset_link = f"{base_url}?reset_token={token}"
+        raw_base = os.environ.get('TAKEAWAY_WEBSITE_URL', '').strip()
+        reset_query = f"?reset_token={token}"
+        reset_link = f"{raw_base.rstrip('/')}/{reset_query}" if raw_base else reset_query
+        if raw_base:
+            body = f"Click the link below to reset your BiteBox password:\n\n{reset_link}"
+        else:
+            body = f"Use this reset query on your BiteBox website to reset your password (set TAKEAWAY_WEBSITE_URL for a full link):\n\n{reset_link}"
         smtp_host = os.environ.get('SMTP_HOST')
         smtp_port = int(os.environ.get('SMTP_PORT', 587))
         smtp_user = os.environ.get('SMTP_USER')
@@ -312,7 +317,7 @@ def account_router():
         if smtp_host and smtp_user and smtp_pass:
             import smtplib
             from email.mime.text import MIMEText
-            msg = MIMEText(f"Click the link below to reset your BiteBox password:\n\n{reset_link}")
+            msg = MIMEText(body)
             msg['Subject'] = 'Reset your BiteBox Password'
             msg['From'] = smtp_user
             msg['To'] = email

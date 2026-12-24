@@ -29,7 +29,7 @@ The project also explores how the number of kitchen stations affects waiting tim
 
 This concludes the current educational demo scope. Persistent hosting storage, password recovery, payment processing and protection against duplicate checkout submissions remain future work.
 
-**[Try the live demo](https://takeaway-ordering-demo.onrender.com/)** — no Python installation needed. Free hosting may take about a minute to wake up. Shared fictional stock and orders reset when the service restarts.
+The public Render demo has been removed. Run BiteBox locally using the instructions below, or deploy it to another Python host using [DEPLOYMENT.md](DEPLOYMENT.md).
 
 The terminal and FastAPI web API share SQLite menu, stock and orders. Both reserve stock and save each order in one transaction. A queue simulator now assigns queued orders to kitchen stations and reports simulated waiting and completion times. It reads a snapshot without changing stock or order status.
 
@@ -37,7 +37,7 @@ Start with [DEMO.md](DEMO.md) for installation and a walkthrough, [RESULTS.md](R
 
 ## Run
 
-See [DEPLOYMENT.md](DEPLOYMENT.md) for public hosting. The free demo uses temporary shared inventory, which resets on server restarts.
+See [DEPLOYMENT.md](DEPLOYMENT.md) for hosting instructions. When `TAKEAWAY_TEMPORARY_DEMO=1` is enabled, the website uses temporary shared inventory that resets on server restarts.
 
 ### Stage 7: website without handwritten HTML
 
@@ -164,7 +164,7 @@ python -m unittest -v
 
 ## Limitations
 
-The site supports a mixed-product trolley, order status changes, private tracking and authenticated customer, staff and administrator accounts. Stock counts finished products; administrators can replace available quantities. There is no ingredient inventory, payment processing, real restaurant integration or duplicate-request protection. The maximum quantity of 50 is an invented demonstration rule. This remains an educational simulation. GitHub hosts the source code; the public demo runs on a separate hosting service.
+The site supports a mixed-product trolley, order status changes, private tracking and authenticated customer, staff and administrator accounts. Stock counts finished products; administrators can replace available quantities. There is no ingredient inventory, payment processing, real restaurant integration or duplicate-request protection. The maximum quantity of 50 is an invented demonstration rule. This remains an educational simulation. GitHub hosts the source code; running the website publicly requires a separate Python hosting service.
 
 ## Database and files
 
@@ -176,7 +176,7 @@ Restart `restaurant.py` after placing two burgers: stock should be 18 and the sa
 
 The website includes customer registration, sign-in, personal order history and password changes. Administrators can create staff accounts, invite additional administrators through single-use links that expire after 24 hours, enable or disable customer/staff access, update stock and operate the kitchen. Customers cannot access staff or administrator actions.
 
-See [account setup and deployment](DEPLOYMENT.md#customer-and-administrator-accounts) to create the initial administrator using hosting secrets. These features must be deployed before they appear on the public demo.
+See [account setup and deployment](DEPLOYMENT.md#customer-and-administrator-accounts) to create the initial administrator using hosting secrets. These features must be deployed before they appear on a hosted instance.
 
 ---
 *Note: Repository connected and managed with Antigravity.*

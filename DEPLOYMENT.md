@@ -1,12 +1,8 @@
 # Stage 8: publish a public demo
 
-Live website: https://takeaway-ordering-demo.onrender.com/
+No public Render deployment is currently configured. Use the instructions below if you deploy BiteBox to another Python hosting provider.
 
-API address: https://takeaway-simulator-api.onrender.com/
-
-Both services use the Free compute plan. TAKEAWAY_API_URL connects the website to the API; TAKEAWAY_TEMPORARY_DEMO=1 displays the shared temporary-data notice. Python 3.12.12 is configured for both services. Existing local data was not uploaded. All 34 automated tests passed before deployment.
-
-On 16 September 2026, the public website loaded initial stock and accepted a two-burger order with a £7.98 confirmation and stock changing from 20 to 18.
+`TAKEAWAY_API_URL` connects the website to the API; `TAKEAWAY_TEMPORARY_DEMO=1` runs the API in-process inside the website and displays the shared temporary-data notice. Existing local data is not uploaded automatically.
 
 The website and API need running Python servers. GitHub Pages only serves static files and cannot run these servers. The public website link belongs in the README after it has been deployed and checked.
 
@@ -33,7 +29,7 @@ Sign in as an existing administrator, open **Your account → Administrator cont
 
 Invitations expire after 24 hours and can be accepted once. Administrators can revoke pending invitations from the same screen. An unavailable username does not consume an invitation. The API stores only a hash of the token and atomically creates the account and consumes the invitation. Anyone holding an unused link can claim its admin access; share it only with the intended recipient. Do not post links publicly. The website removes the token from its visible URL after loading, but the initial URL may still exist in browser history or hosting logs.
 
-`TAKEAWAY_WEBSITE_URL` on the website service controls the invitation-link destination. It defaults to `https://takeaway-ordering-demo.onrender.com/`; set it to your website address for another deployment or `http://localhost:8501` for local testing. Invitations belong to the API/database that issued them. Temporary demo storage resets invalidate invitations and remove created accounts. The first administrator still requires the Render bootstrap settings below.
+`TAKEAWAY_WEBSITE_URL` on the website service (and API service if sending password-reset emails) controls the full link destination. It is blank by default, which displays relative `?admin_invite=...` and `?reset_token=...` queries; set it to your website address for a deployment or `http://localhost:8501` for local testing. Invitations belong to the API/database that issued them. Temporary demo storage resets invalidate invitations and remove created accounts. The first administrator still requires the bootstrap settings below.
 
 Customers use **Customer Sign In** at the top of the storefront to open the sign-in and registration page. Administrators and managers can select **Admin Sign In** (or **Admin portal** in the footer) for direct administrative access. After registering or signing in, the **🍔 BiteBox** logo returns to the storefront with the trolley preserved. Signed-in visitors can reopen the page through **Your account**. Usernames contain 3–40 letters, numbers, dots, hyphens or underscores; passwords contain 12–128 characters. Signed-in users can view their own order history, change their password and sign out. Guest checkout and private tracking codes remain available. Guest orders are not automatically transferred to an account.
 
@@ -64,11 +60,11 @@ Checkout returns a private random tracking code. Customers see only orders whose
 
 ## Storage
 
-A free disposable demo can recreate its fictional database after server restarts. It must say clearly that data is temporary. A persistent version needs durable database storage. Render's persistent disks require a paid service; do not create paid resources without reviewing and accepting the cost.
+A free disposable demo can recreate its fictional database after server restarts. It must say clearly that data is temporary. A persistent version needs durable database storage; check your hosting provider's pricing and do not create paid resources without reviewing and accepting the cost.
 
 Existing local restaurant.db is never uploaded. The public demo begins with fictional initial stock. All visitors would share this demo inventory unless a later stage adds separate visitor sessions.
 
-## Render setup
+## Generic hosting setup
 
 Create two Python web services from this GitHub repository. For both, use the build command `pip install -r requirements.txt` and a supported Python version matching the tested workflow.
 
@@ -86,14 +82,12 @@ Website start command:
 streamlit run website.py --server.address 0.0.0.0 --server.port $PORT --server.headless true --browser.gatherUsageStats false
 ```
 
-Set TAKEAWAY_API_URL on the website to the API's HTTPS address, without a trailing slash. Set its health-check path to `/_stcore/health`. Do not enter the local 127.0.0.1 address. Keep Streamlit's default browser security protections enabled.
+Set `TAKEAWAY_API_URL` on the website to the API's HTTPS address, without a trailing slash, and set `TAKEAWAY_WEBSITE_URL` to the website's public HTTPS address for full invite and password-reset links. Set the website health-check path to `/_stcore/health`. Do not enter the local 127.0.0.1 address. Keep Streamlit's default browser security protections enabled.
 
-For durable SQLite, attach a persistent disk to the API only and point TAKEAWAY_DATABASE_PATH at a file under its mount path, such as /var/data/restaurant.db. Keep a single API instance with this SQLite database.
+For durable SQLite, attach a persistent disk to the API only and point `TAKEAWAY_DATABASE_PATH` at a file under its mount path, such as `/var/data/restaurant.db`. Keep a single API instance with this SQLite database.
 
 ## Before adding the live link
 
 Open the website's public HTTPS address in a separate browser session. Confirm the menu loads, submit one fictional order, check the confirmation and stock, then refresh and change station counts without creating another order. Check unavailable stock rejection. Verify restart behaviour agrees with the chosen storage model. Only then add a `Try the live demo` link to README.md and the GitHub repository's Website field.
 
 Signing up, authorising GitHub access and accepting hosting costs require the account owner. No public URL is available until the provider has successfully deployed both services.
-
-References: [Render web services](https://render.com/docs/web-services), [persistent disks](https://render.com/docs/disks).
