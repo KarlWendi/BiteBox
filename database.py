@@ -1,28 +1,35 @@
-# A simple database module for a takeaway ordering system, providing functions to initialise the database, 
+# A simple database module for a takeaway ordering system, providing functions to initialise the database,
 # retrieve the menu, place orders, and retrieve all orders, with error handling for item not found and insufficient stock scenarios.
-import sqlite3
-import os
 import hashlib
+import os
 import secrets
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from menu import MENU
-from ordering import validate_order_input
-from order_status import validate_status_change
 from kitchen import PREP_MINUTES
+from menu import MENU
+from order_status import validate_status_change
+from ordering import validate_order_input
 
 
 # Keep the database beside this file, regardless of the terminal's folder.
 DATABASE_PATH = Path(os.environ.get("TAKEAWAY_DATABASE_PATH") or Path(__file__).resolve().with_name("restaurant.db"))
 INITIAL_STOCK = {1: 20, 2: 30, 3: 15, 4: 20, 5: 20, 6: 15, 7: 25, 8: 25, 9: 15, 10: 40, 11: 40, 12: 20, 13: 20}
 
+
 # Custom exceptions for specific error scenarios in the database operations, allowing the calling code to handle these cases appropriately.
 class ItemNotFoundError(ValueError):
     """Requested product does not exist."""
 
+
+class OrderNotFoundError(ValueError):
+    """Requested order does not exist."""
+
+
 class InsufficientStockError(ValueError):
     """Requested quantity exceeds available stock."""
+
 
 # A function to connect to the SQLite database, enabling foreign key constraints and returning a connection object for executing SQL queries.
 def connect(database_path=DATABASE_PATH):
@@ -37,7 +44,8 @@ def connect(database_path=DATABASE_PATH):
             pass
     return connection
 
-# A function to initialise the database, creating the products and orders tables if they do not exist, and populating the products 
+
+# A function to initialise the database, creating the products and orders tables if they do not exist, and populating the products
 # table with initial stock levels.
 def initialise_database(database_path=DATABASE_PATH):
     connection = connect(database_path)
@@ -50,16 +58,28 @@ def initialise_database(database_path=DATABASE_PATH):
                     id INTEGER PRIMARY KEY,
                     name TEXT NOT NULL,
                     price_pence INTEGER NOT NULL CHECK(price_pence >= 0),
-                    stock INTEGER NOT NULL CHECK(stock >= 0)
+                    stock INTEGER NOT NULL CHECK(stock >= 0),
+                    active INTEGER NOT NULL DEFAULT 1,
+                    sort_order INTEGER NOT NULL DEFAULT 0
                 )
             """)
-            for item in MENU:
+            product_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(products)").fetchall()
+            }
+            if "active" not in product_columns:
+                connection.execute("ALTER TABLE products ADD COLUMN active INTEGER NOT NULL DEFAULT 1")
+            if "sort_order" not in product_columns:
+                connection.execute("ALTER TABLE products ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
+
+            for position, item in enumerate(MENU, start=1):
                 connection.execute("""
-                    INSERT INTO products (id, name, price_pence, stock)
-                    VALUES (?, ?, ?, ?)
-                    ON CONFLICT(id) DO NOTHING
+                    INSERT INTO products (id, name, price_pence, stock, active, sort_order)
+                    VALUES (?, ?, ?, ?, 1, ?)
+                    ON CONFLICT(id) DO UPDATE SET active = 1, sort_order = excluded.sort_order
                 """, (item["id"], item["name"], item["price_pence"],
-                      INITIAL_STOCK.get(item["id"], 0)))
+                      INITIAL_STOCK.get(item["id"], 0), position))
+            # Retire the legacy duplicate Cheeseburger entry (id=4) while keeping any historical FK rows intact.
+            connection.execute("UPDATE products SET active = 0 WHERE id = 4")
 
             # Older versions stored one product directly in each order. Move
             # those rows into the new order/order_items structure once.
@@ -155,17 +175,19 @@ def initialise_database(database_path=DATABASE_PATH):
     finally:
         connection.close()
 
+
 # A function to retrieve the current menu from the database, returning a list of dictionaries representing each menu item,
-#  including its ID, name, price in pence, and available stock.
+# including its ID, name, price in pence, and available stock.
 def get_menu(database_path=DATABASE_PATH):
     connection = connect(database_path)
     try:
         rows = connection.execute(
-            "SELECT * FROM products WHERE id != 4 ORDER BY CASE WHEN id = 13 THEN 4 ELSE id END"
+            "SELECT id, name, price_pence, stock FROM products WHERE active = 1 ORDER BY sort_order, id"
         ).fetchall()
         return [dict(row) for row in rows]
     finally:
         connection.close()
+
 
 # A function to place an order, validating the input, checking stock availability, updating the stock in the database,
 # and inserting a new order record, returning a dictionary with the order details or raising appropriate exceptions for errors.
@@ -253,7 +275,7 @@ def checkout(items, database_path=DATABASE_PATH, *, customer_id=None, idempotenc
                 product = connection.execute(
                     "SELECT * FROM products WHERE id = ?", (item_id,)
                 ).fetchone()
-                if product is None or item_id == 4:
+                if product is None or not product["active"]:
                     raise ItemNotFoundError("Menu item not found.")
                 if product["stock"] < quantity:
                     raise InsufficientStockError(
@@ -306,13 +328,24 @@ def checkout(items, database_path=DATABASE_PATH, *, customer_id=None, idempotenc
     finally:
         connection.close()
 
+
 # A function to retrieve all saved orders from the database, returning a list of dictionaries representing each order,
 # including its ID, item ID, name, quantity, total price in pence, status, and creation timestamp.
 def get_orders(database_path=DATABASE_PATH, *, tracking_code=None, customer_id=None):
     connection = connect(database_path)
     try:
-        with connection:
-            _mark_elapsed_orders_ready(connection)
+        # Only open a write transaction when at least one preparing order has elapsed.
+        has_elapsed = connection.execute("""
+            SELECT 1 FROM orders
+            WHERE status = 'preparing'
+              AND estimated_ready_at IS NOT NULL
+              AND estimated_ready_at <= CURRENT_TIMESTAMP
+            LIMIT 1
+        """).fetchone()
+        if has_elapsed:
+            with connection:
+                _mark_elapsed_orders_ready(connection)
+
         if customer_id is not None:
             rows = connection.execute('SELECT * FROM orders WHERE customer_id = ? ORDER BY id', (customer_id,)).fetchall()
         elif tracking_code is None:
@@ -322,18 +355,35 @@ def get_orders(database_path=DATABASE_PATH, *, tracking_code=None, customer_id=N
                 "SELECT * FROM orders WHERE tracking_hash = ?",
                 (hashlib.sha256(tracking_code.encode()).hexdigest(),),
             ).fetchall()
+
+        if not rows:
+            return []
+
+        # Batch-load all line items in a single query instead of querying once per order.
+        order_ids = [row["id"] for row in rows]
+        placeholders = ",".join("?" for _ in order_ids)
+        item_rows = connection.execute(f"""
+            SELECT order_items.order_id,
+                   order_items.item_id,
+                   COALESCE(order_items.product_name, products.name) AS name,
+                   order_items.quantity,
+                   order_items.unit_price_pence,
+                   order_items.total_pence
+            FROM order_items
+            JOIN products ON products.id = order_items.item_id
+            WHERE order_items.order_id IN ({placeholders})
+            ORDER BY order_items.order_id, order_items.id
+        """, order_ids).fetchall()
+
+        items_by_order = {order_id: [] for order_id in order_ids}
+        for item in item_rows:
+            item_dict = dict(item)
+            owner_id = item_dict.pop("order_id")
+            items_by_order[owner_id].append(item_dict)
+
         orders = []
         for row in rows:
-            item_rows = connection.execute("""
-                SELECT order_items.item_id, COALESCE(order_items.product_name, products.name) AS name,
-                       order_items.quantity, order_items.unit_price_pence,
-                       order_items.total_pence
-                FROM order_items
-                JOIN products ON products.id = order_items.item_id
-                WHERE order_items.order_id = ?
-                ORDER BY order_items.id
-            """, (row["id"],)).fetchall()
-            items = [dict(item) for item in item_rows]
+            items = items_by_order[row["id"]]
             order = dict(row)
             order.pop("tracking_hash", None)
             order["items"] = items
@@ -347,7 +397,8 @@ def get_orders(database_path=DATABASE_PATH, *, tracking_code=None, customer_id=N
     finally:
         connection.close()
 
-# A function that updates the order status. 
+
+# A function that updates the order status.
 def update_order_status(order_id, new_status, database_path=DATABASE_PATH):
     connection = connect(database_path)
 
@@ -363,7 +414,7 @@ def update_order_status(order_id, new_status, database_path=DATABASE_PATH):
             ).fetchone()
 
             if order is None:
-                raise ValueError("Order not found.")
+                raise OrderNotFoundError("Order not found.")
 
             validate_status_change(order["status"], new_status)
 
@@ -422,4 +473,3 @@ def _mark_elapsed_orders_ready(connection):
           AND estimated_ready_at IS NOT NULL
           AND estimated_ready_at <= CURRENT_TIMESTAMP
     """)
-        

@@ -97,6 +97,17 @@ class APITests(unittest.TestCase):
             with self.subTest(stations=stations):
                 self.assertEqual(self.client.get(f"/queue?stations={stations}").status_code, 422)
 
+    def test_health_endpoint_checks_database(self):
+        response = self.client.get("/health")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "ok"})
+
+        import sqlite3
+        from unittest.mock import patch
+        with patch("api.connect", side_effect=sqlite3.OperationalError("boom")):
+            failed = self.client.get("/health")
+        self.assertEqual(failed.status_code, 503)
+
 
 if __name__ == "__main__":
     unittest.main()

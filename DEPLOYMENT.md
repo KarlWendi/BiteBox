@@ -76,7 +76,9 @@ API start command:
 uvicorn api:app --host 0.0.0.0 --port $PORT
 ```
 
-Set the API health-check path to `/`. Once the API is running, copy its HTTPS service address.
+Set the API health-check path to `/health` (checks SQLite connectivity and returns `503` if unavailable; `/` also remains available). Once the API is running, copy its HTTPS service address.
+
+For local development, copy `.env.example` to `.env`, fill in your own secrets, and run `python start_website.py` (it automatically detects a local `.venv` and loads `.env`).
 
 Website start command:
 

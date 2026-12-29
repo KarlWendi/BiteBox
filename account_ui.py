@@ -247,10 +247,17 @@ def show_account():
                 st.caption('Enter your password to confirm account termination.')
                 confirm_password = st.text_input('Confirm password', type='password', key='delete_confirm_pass')
                 if st.form_submit_button('Permanently delete account', type='primary'):
+                    confirm_token = None
                     try:
-                        web_client.request_api('POST', '/auth/login', json={'username': user['username'], 'password': confirm_password})
+                        confirm_session = web_client.request_api('POST', '/auth/login', json={'username': user['username'], 'password': confirm_password})
+                        confirm_token = confirm_session.get('token')
                         web_client.request_api('DELETE', '/auth/me', headers=account_headers())
                     except APIError as error:
+                        if confirm_token:
+                            try:
+                                web_client.request_api('POST', '/auth/logout', headers={'Authorization': f'Bearer {confirm_token}'})
+                            except APIError:
+                                pass
                         st.error(str(error))
                     else:
                         clear_account()

@@ -1,24 +1,25 @@
-# A FastAPI application that simulates a takeaway ordering system, providing endpoints to view the menu, 
+# A FastAPI application that simulates a takeaway ordering system, providing endpoints to view the menu,
 # view orders, and place new orders, with input validation and error handling for insufficient stock and item not found scenarios.
 
-from contextlib import asynccontextmanager
+import sqlite3
+from contextlib import asynccontextmanager, closing
 
 # Standard library imports
 from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 # Local imports
-from kitchen import simulate_queue
-from staff_auth import require_staff
 from accounts import account_router, optional_account, require_account
-
 from database import (
-    DATABASE_PATH, InsufficientStockError, ItemNotFoundError,
-    checkout, get_menu, get_orders, initialise_database, place_order,
+    DATABASE_PATH, InsufficientStockError, ItemNotFoundError, OrderNotFoundError,
+    checkout, connect, get_menu, get_orders, initialise_database, place_order,
     update_order_status,
 )
+from kitchen import simulate_queue
+from staff_auth import require_staff
 
-# A Pydantic model to define and validate the JSON structure that clients must send when placing an order, ensuring that item_id is a 
+
+# A Pydantic model to define and validate the JSON structure that clients must send when placing an order, ensuring that item_id is a
 # positive integer and quantity is between 1 and 50
 
 class OrderRequest(BaseModel):
@@ -52,7 +53,8 @@ class TrackingRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tracking_code: str = Field(strict=True, min_length=1, max_length=128)
 
-# A function to create and configure the FastAPI application, including defining the lifespan context manager to initialise the database, 
+
+# A function to create and configure the FastAPI application, including defining the lifespan context manager to initialise the database,
 # and setting up the endpoints for home, menu, orders, and placing an order with appropriate error handling
 
 def create_app(database_path=DATABASE_PATH):
@@ -65,20 +67,29 @@ def create_app(database_path=DATABASE_PATH):
     application = FastAPI(
         title="Takeaway Ordering Simulator",
         description="Educational mock API using fictional data; no payments.",
-        version="0.5.0",
+        version="0.6.0",
         lifespan=lifespan,
     )
     application.state.database_path = database_path
     application.include_router(account_router())
 
-# Define the endpoints for the FastAPI application, including the home endpoint that returns a welcome message and documentation link,
-# the menu endpoint that returns the current menu items, the orders endpoint that returns all saved orders, and the order endpoint
-# that allows clients to place a new order, handling errors for item not found and insufficient stock
-# "@application.get("/")" defines the home endpoint that returns a welcome message and a link to the API documentation.
+    # Define the endpoints for the FastAPI application, including the home endpoint that returns a welcome message and documentation link,
+    # the menu endpoint that returns the current menu items, the orders endpoint that returns all saved orders, and the order endpoint
+    # that allows clients to place a new order, handling errors for item not found and insufficient stock
+    # "@application.get("/")" defines the home endpoint that returns a welcome message and a link to the API documentation.
 
     @application.get("/")
     def home():
         return {"message": "Takeaway mock API", "documentation": "/docs"}
+
+    @application.get("/health")
+    def health():
+        try:
+            with closing(connect(database_path)) as connection:
+                connection.execute("SELECT 1").fetchone()
+        except sqlite3.Error as error:
+            raise HTTPException(status_code=503, detail="Database unavailable.") from error
+        return {"status": "ok"}
 
     @application.get("/menu")
     def menu_endpoint():
@@ -146,13 +157,14 @@ def create_app(database_path=DATABASE_PATH):
     def status_endpoint(order_id: int, update: StatusUpdateRequest):
         try:
             return update_order_status(order_id, update.status, database_path)
+        except OrderNotFoundError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
         except ValueError as error:
-            if str(error) == "Order not found.":
-                raise HTTPException(status_code=404, detail=str(error)) from error
             raise HTTPException(status_code=409, detail=str(error)) from error
 
     return application
 
-# Create the FastAPI application instance using the create_app function, 
+
+# Create the FastAPI application instance using the create_app function,
 # which can be used by an ASGI server to run the application.
 app = create_app()
