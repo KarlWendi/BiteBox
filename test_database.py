@@ -76,6 +76,49 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(get_menu(self.path)[0]["stock"], 20)
         self.assertEqual(get_orders(self.path), [])
 
+    def test_get_orders_batches_items_for_multiple_orders(self):
+        from database import checkout
+        first = checkout([{"item_id": 1, "quantity": 1}, {"item_id": 2, "quantity": 2}], self.path)
+        second = checkout([{"item_id": 13, "quantity": 1}], self.path)
+        orders = get_orders(self.path)
+        self.assertEqual([order["id"] for order in orders], [first["order_id"], second["order_id"]])
+        self.assertEqual([item["item_id"] for item in orders[0]["items"]], [1, 2])
+        self.assertEqual(orders[0]["quantity"], 3)
+        self.assertIsNone(orders[0]["item_id"])
+        self.assertEqual([item["item_id"] for item in orders[1]["items"]], [13])
+        self.assertEqual(orders[1]["item_id"], 13)
+
+    def test_update_missing_order_raises_order_not_found(self):
+        from database import OrderNotFoundError, update_order_status
+        with self.assertRaises(OrderNotFoundError):
+            update_order_status(999, "preparing", self.path)
+
+    def test_legacy_products_table_migrates_active_and_sort_order(self):
+        legacy_path = Path(self.folder.name) / "legacy.db"
+        connection = sqlite3.connect(legacy_path)
+        try:
+            with connection:
+                connection.execute("""
+                    CREATE TABLE products (
+                        id INTEGER PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        price_pence INTEGER NOT NULL CHECK(price_pence >= 0),
+                        stock INTEGER NOT NULL CHECK(stock >= 0)
+                    )
+                """)
+                connection.execute("INSERT INTO products VALUES (1, 'Burger', 399, 17)")
+                connection.execute("INSERT INTO products VALUES (4, 'Cheeseburger', 449, 20)")
+        finally:
+            connection.close()
+
+        initialise_database(legacy_path)
+        menu = get_menu(legacy_path)
+        self.assertEqual(len(menu), 12)
+        self.assertEqual(menu[0]["name"], "Cheeseburger")
+        self.assertEqual(menu[0]["stock"], 17)
+        self.assertEqual(menu[3]["id"], 13)
+        self.assertNotIn(4, [item["id"] for item in menu])
+
 
 if __name__ == "__main__":
     unittest.main()
