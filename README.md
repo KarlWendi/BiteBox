@@ -29,7 +29,7 @@ The project also explores how the number of kitchen stations affects waiting tim
 
 This concludes the current educational demo scope. Persistent hosting storage, password recovery, payment processing and protection against duplicate checkout submissions remain future work.
 
-No public demo is currently configured. Run BiteBox locally using the instructions below, or publish the free Streamlit demo using [DEPLOYMENT.md](DEPLOYMENT.md).
+Try the live demo: [BiteBox on Streamlit Community Cloud](https://bitebox-gl3acm66y5rgvztbmxrvm9.streamlit.app/). It is a free, temporary demonstration, so shared menu stock, accounts and orders may reset when the service restarts. For local setup or redeployment, see [DEPLOYMENT.md](DEPLOYMENT.md).
 
 The terminal and FastAPI web API share SQLite menu, stock and orders. Both reserve stock and save each order in one transaction. A queue simulator now assigns queued orders to kitchen stations and reports simulated waiting and completion times. It reads a snapshot without changing stock or order status.
 

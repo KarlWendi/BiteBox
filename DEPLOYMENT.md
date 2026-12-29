@@ -68,7 +68,7 @@ Existing local restaurant.db is never uploaded. The public demo begins with fict
 
 ## Free Streamlit Community Cloud setup
 
-This is the recommended free deployment for BiteBox. Streamlit Community Cloud can run `website.py` directly from the public GitHub repository. Enable embedded demo mode so the Streamlit process runs the FastAPI routes in-process; this avoids needing a second hosted API service.
+This is the recommended free deployment for BiteBox. The current live demo is [bitebox-gl3acm66y5rgvztbmxrvm9.streamlit.app](https://bitebox-gl3acm66y5rgvztbmxrvm9.streamlit.app/). Streamlit Community Cloud can run `website.py` directly from the public GitHub repository. Enable embedded demo mode so the Streamlit process runs the FastAPI routes in-process; this avoids needing a second hosted API service.
 
 1. Sign in to Streamlit Community Cloud with the GitHub account that owns this repository.
 2. Choose **Create app**, select `KarlWendi/BiteBox`, branch `main`, and set the entrypoint to `website.py`.
