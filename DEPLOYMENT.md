@@ -66,6 +66,28 @@ A free disposable demo can recreate its fictional database after server restarts
 
 Existing local restaurant.db is never uploaded. The public demo begins with fictional initial stock. All visitors would share this demo inventory unless a later stage adds separate visitor sessions.
 
+## Free Streamlit Community Cloud setup
+
+This is the recommended free deployment for BiteBox. Streamlit Community Cloud can run `website.py` directly from the public GitHub repository. Enable embedded demo mode so the Streamlit process runs the FastAPI routes in-process; this avoids needing a second hosted API service.
+
+1. Sign in to Streamlit Community Cloud with the GitHub account that owns this repository.
+2. Choose **Create app**, select `KarlWendi/BiteBox`, branch `main`, and set the entrypoint to `website.py`.
+3. After the first deploy, open the app's **Settings → Secrets** panel and add secrets in TOML format. Use your own private values; never commit them to GitHub:
+
+```toml
+TAKEAWAY_TEMPORARY_DEMO = "1"
+TAKEAWAY_WEBSITE_URL = "https://YOUR_APP_NAME.streamlit.app"
+TAKEAWAY_ADMIN_USERNAME = "your-admin-name"
+TAKEAWAY_ADMIN_PASSWORD = "your-unique-admin-password"
+TAKEAWAY_ADMIN_PASSCODE = "your-private-invitation-passcode"
+```
+
+The administrator password must be 16–128 characters. Add `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER` and `SMTP_PASS` only when you have a permitted SMTP account and want real verification and password-reset emails. Without SMTP, the demo still runs, but email delivery is not available.
+
+4. Save the secrets and reboot the app. Streamlit provides the public `https://...streamlit.app` address; test the menu, a fictional checkout, customer/admin sign-in and order tracking before sharing it.
+
+The embedded demo uses temporary shared SQLite data. Orders, accounts and invitations can disappear when the app restarts, so this free deployment is for demonstration rather than production use. The website copies these known secrets into the environment expected by the existing API boundary, so local two-process development remains unchanged.
+
 ## Generic hosting setup
 
 Create two Python web services from this GitHub repository. For both, use the build command `pip install -r requirements.txt` and a supported Python version matching the tested workflow.

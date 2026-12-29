@@ -8,6 +8,43 @@ from account_ui import show_account, show_registration, show_email_verification,
 from ingredients_ui import show_ingredients_page
 from web_client import APIError, request_api
 
+
+def _load_streamlit_secrets_into_environment():
+    """Make Streamlit Cloud secrets available to the existing API boundary.
+
+    Streamlit Cloud exposes deployment secrets through ``st.secrets`` rather
+    than process environment variables.  BiteBox deliberately keeps its
+    website/API boundary in environment variables so the same code works with
+    local development and other Python hosts.  Copy only the known settings so
+    a Streamlit deployment can use the embedded demo mode without changing the
+    local or two-service code paths.
+    """
+    for key in (
+        "TAKEAWAY_API_URL",
+        "TAKEAWAY_WEBSITE_URL",
+        "TAKEAWAY_DATABASE_PATH",
+        "TAKEAWAY_TEMPORARY_DEMO",
+        "TAKEAWAY_STAFF_USERNAME",
+        "TAKEAWAY_STAFF_PASSWORD",
+        "TAKEAWAY_ADMIN_USERNAME",
+        "TAKEAWAY_ADMIN_PASSWORD",
+        "TAKEAWAY_ADMIN_PASSCODE",
+        "SMTP_HOST",
+        "SMTP_PORT",
+        "SMTP_USER",
+        "SMTP_PASS",
+        "TAKEAWAY_DEV_LOG_EMAILS",
+    ):
+        try:
+            value = st.secrets.get(key)
+        except Exception:
+            value = None
+        if value is not None and str(value).strip():
+            os.environ[key] = str(value)
+
+
+_load_streamlit_secrets_into_environment()
+
 st.set_page_config(page_title="BiteBox | Fresh food, fast", page_icon="🍔", layout="wide")
 # Remove query parameters from the visible URL before rendering external assets.
 if st.query_params.get('nav') == 'home':

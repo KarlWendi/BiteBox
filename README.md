@@ -29,7 +29,7 @@ The project also explores how the number of kitchen stations affects waiting tim
 
 This concludes the current educational demo scope. Persistent hosting storage, password recovery, payment processing and protection against duplicate checkout submissions remain future work.
 
-The public Render demo has been removed. Run BiteBox locally using the instructions below, or deploy it to another Python host using [DEPLOYMENT.md](DEPLOYMENT.md).
+No public demo is currently configured. Run BiteBox locally using the instructions below, or publish the free Streamlit demo using [DEPLOYMENT.md](DEPLOYMENT.md).
 
 The terminal and FastAPI web API share SQLite menu, stock and orders. Both reserve stock and save each order in one transaction. A queue simulator now assigns queued orders to kitchen stations and reports simulated waiting and completion times. It reads a snapshot without changing stock or order status.
 
