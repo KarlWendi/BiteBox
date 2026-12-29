@@ -259,9 +259,10 @@ def show_account():
         if user['role'] == 'admin':
             show_admin()
     else:
-        options = ['Customer Sign In', 'Administrator Sign In']
+        options = ['Customer Sign In', 'Staff Sign In', 'Administrator Sign In']
         if 'sign_in_role_selector' not in st.session_state:
-            initial_idx = 1 if st.session_state.get('sign_in_role') == 'admin' else 0
+            role_map = {'admin': 2, 'staff': 1, 'customer': 0}
+            initial_idx = role_map.get(st.session_state.get('sign_in_role'), 0)
             st.session_state['sign_in_role_selector'] = options[initial_idx]
 
         selected_option = st.radio(
@@ -271,10 +272,14 @@ def show_account():
             label_visibility='collapsed',
             key='sign_in_role_selector'
         )
-        is_admin_mode = (selected_option == 'Administrator Sign In')
-        st.session_state['sign_in_role'] = 'admin' if is_admin_mode else 'customer'
+        if selected_option == 'Administrator Sign In':
+            st.session_state['sign_in_role'] = 'admin'
+        elif selected_option == 'Staff Sign In':
+            st.session_state['sign_in_role'] = 'staff'
+        else:
+            st.session_state['sign_in_role'] = 'customer'
 
-        if not is_admin_mode:
+        if selected_option == 'Customer Sign In':
             st.subheader('Customer Sign In')
             st.caption('Sign in to view your saved orders, reorder your favourites, or track progress in real time.')
             with st.form('account_login'):
@@ -310,6 +315,40 @@ def show_account():
             if st.button("Don't have an account? Create a customer account", type='tertiary'):
                 st.session_state['account_page'] = 'register'
                 st.rerun()
+
+        elif selected_option == 'Staff Sign In':
+            st.subheader('Staff Sign In')
+            st.caption('Sign in with your staff credentials to manage kitchen orders and the queue.')
+            with st.form('staff_account_login'):
+                staff_username = st.text_input('Staff username or email', key='staff_login_username')
+                staff_password = st.text_input('Staff password', type='password', key='staff_login_password')
+                if st.form_submit_button('Sign in as Staff', type='primary'):
+                    try:
+                        session = web_client.request_api('POST', '/auth/staff-login', json={'username': staff_username, 'password': staff_password})
+                    except APIError as error:
+                        if 'Email not verified' in str(error):
+                            st.session_state['pending_verification_email'] = staff_username.strip()
+                            st.session_state['verification_step'] = 'enter_code'
+                            st.session_state['account_page'] = 'verify'
+                            st.session_state['account_notice'] = 'Please verify your email before signing in. Enter the verification code sent to your email.'
+                            st.rerun()
+                        else:
+                            st.error(str(error))
+                    else:
+                        st.session_state['account_session'] = session
+                        st.session_state.pop('staff_auth', None)
+                        st.session_state.pop('staff_expires', None)
+                        st.session_state['account_notice'] = f"Welcome back, {session['user']['name']}! Kitchen controls are ready."
+                        st.rerun()
+            col_staff_pw, col_staff_vf = st.columns(2)
+            with col_staff_pw:
+                if st.button('Forgot password?', type='tertiary', key='staff_forgot_pwd'):
+                    st.session_state['account_page'] = 'forgot_password'
+                    st.rerun()
+            with col_staff_vf:
+                if st.button('Need to verify your email?', type='tertiary', key='staff_verify_email'):
+                    st.session_state['account_page'] = 'verify'
+                    st.rerun()
 
         else:
             st.subheader('Administrator Sign In')

@@ -31,26 +31,28 @@ Invitations expire after 24 hours and can be accepted once. Administrators can r
 
 `TAKEAWAY_WEBSITE_URL` on the website service (and API service if sending password-reset emails) controls the full link destination. It is blank by default, which displays relative `?admin_invite=...` and `?reset_token=...` queries; set it to your website address for a deployment or `http://localhost:8501` for local testing. Invitations belong to the API/database that issued them. Temporary demo storage resets invalidate invitations and remove created accounts. The first administrator still requires the bootstrap settings below.
 
-Customers use **Customer Sign In** at the top of the storefront to open the sign-in and registration page. Administrators and managers can select **Admin Sign In** (or **Admin portal** in the footer) for direct administrative access. After registering or signing in, the **🍔 BiteBox** logo returns to the storefront with the trolley preserved. Signed-in visitors can reopen the page through **Your account**. Usernames contain 3–40 letters, numbers, dots, hyphens or underscores; passwords contain 12–128 characters. Signed-in users can view their own order history, change their password and sign out. Guest checkout and private tracking codes remain available. Guest orders are not automatically transferred to an account.
+Customers use **Customer Sign In** at the top of the storefront to open the sign-in and registration page. Individual staff accounts use the **Staff Sign In** tab, and administrators select **Admin Sign In** (or **Admin portal** in the footer). After registering or signing in, the **🍔 BiteBox** logo returns to the storefront with the trolley preserved. Signed-in visitors can reopen the page through **Your account**. Usernames contain 3–40 letters, numbers, dots, hyphens or underscores; passwords contain 8–128 characters with at least one uppercase letter, lowercase letter, digit, and special character. Signed-in users can view their own order history, change their password, delete their account, and sign out. Guest checkout and private tracking codes remain available. Guest orders are not automatically transferred to an account.
 
 Before the first startup with accounts enabled, set these secret environment variables on the service running the API:
 
 - `TAKEAWAY_ADMIN_USERNAME`: your chosen administrator username.
 - `TAKEAWAY_ADMIN_PASSWORD`: a unique password of 16–128 characters.
+- `TAKEAWAY_ADMIN_PASSCODE`: a secret passcode required to accept administrator invitations (fails closed with HTTP 403 if unset).
+- `SMTP_HOST`, `SMTP_PORT` (default `587`), `SMTP_USER`, `SMTP_PASS`: optional SMTP credentials for sending email verification codes and password-reset links. For local development only, `TAKEAWAY_DEV_LOG_EMAILS=1` logs outgoing emails to stdout when SMTP is not configured.
 
-For embedded demo mode (`TAKEAWAY_TEMPORARY_DEMO=1`), set them on the website service. For a separate API, set them on the API service. Deploy the updated website and API together. There is no default admin password and public registration always creates a customer.
+For embedded demo mode (`TAKEAWAY_TEMPORARY_DEMO=1`), set them on the website service. For a separate API, set them on the API service. Deploy the updated website and API together. There is no default admin password or passcode, and public registration always creates a customer.
 
 Sign in through **Admin Sign In** using the administrator credentials. **Administrator controls** provides account access management, individual staff account creation and menu stock updates. The **Staff** tab provides kitchen order status controls for both staff and administrators.
 
 | Role | Controls |
 | --- | --- |
-| Customer | Checkout, own order history, password change, sign out |
+| Customer | Checkout, own order history, password change, account deletion, sign out |
 | Staff | Customer controls plus kitchen orders and queue |
-| Administrator | Staff controls plus create staff, enable/disable non-admin accounts, replace product stock |
+| Administrator | Staff controls plus create staff, enable/disable/delete non-admin accounts, invite admins, replace product stock |
 
-The initial administrator is created once. Restarts do not overwrite its password or create more administrators; use the signed-in password-change form to change the password. The admin account cannot be disabled in these controls. Store its password securely: there is no password recovery flow yet.
+The initial administrator is created once. Restarts do not overwrite its password or create more administrators; use the signed-in password-change form or the **Forgot password?** email reset flow to update the password. The admin account cannot be disabled through account management controls, and the sole remaining administrator cannot be deleted.
 
-Passwords are salted and hashed. Login sessions expire after one hour; signing out revokes that session, and changing a password or disabling an account revokes all its sessions. Login attempts are rate limited. Permissions and order ownership are checked by the API, not just by hiding buttons.
+Passwords are salted and hashed with PBKDF2-SHA256. Verification codes, reset tokens, invitation tokens, session tokens, and tracking codes are stored as SHA-256 hashes. Login, verification, and password-reset attempts are rate limited, and responses avoid confirming whether an account exists. Login sessions expire after one hour; signing out revokes that session, and changing or resetting a password or disabling an account revokes all its sessions. Permissions and order ownership are checked by the API, not just by hiding buttons.
 
 Accounts and order history use the same SQLite database. `TAKEAWAY_DATABASE_PATH` selects its location; the parent directory must already exist and be writable. Use persistent storage to retain accounts across hosting restarts. The temporary public demo can lose accounts as well as orders when its storage resets.
 

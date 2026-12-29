@@ -16,6 +16,50 @@ SESSION_SECONDS = 3600
 PASSWORD_ROUNDS = 600_000
 
 
+def _hash_token(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _hash_verification_code(user_id, code):
+    return _hash_token(f'{user_id}:{code}')
+
+
+def _delete_user_records(connection, user_id):
+    """Detach or remove dependent rows so deleting a user never violates foreign keys."""
+    connection.execute('UPDATE orders SET customer_id = NULL WHERE customer_id = ?', (user_id,))
+    connection.execute('DELETE FROM checkout_tokens WHERE customer_id = ?', (user_id,))
+    connection.execute('DELETE FROM admin_invitations WHERE created_by = ?', (user_id,))
+    connection.execute('DELETE FROM password_resets WHERE user_id = ?', (user_id,))
+    connection.execute('DELETE FROM email_verifications WHERE user_id = ?', (user_id,))
+    connection.execute('DELETE FROM sessions WHERE user_id = ?', (user_id,))
+    connection.execute('DELETE FROM users WHERE id = ?', (user_id,))
+
+
+def send_email(recipient, subject, body):
+    """Send email via SMTP when configured; never print secrets to production logs."""
+    smtp_host = os.environ.get('SMTP_HOST')
+    smtp_port = int(os.environ.get('SMTP_PORT', 587))
+    smtp_user = os.environ.get('SMTP_USER')
+    smtp_pass = os.environ.get('SMTP_PASS')
+    if smtp_host and smtp_user and smtp_pass:
+        import smtplib
+        from email.mime.text import MIMEText
+        msg = MIMEText(body)
+        msg['Subject'] = subject
+        msg['From'] = smtp_user
+        msg['To'] = recipient
+        try:
+            with smtplib.SMTP(smtp_host, smtp_port) as server:
+                server.starttls()
+                server.login(smtp_user, smtp_pass)
+                server.sendmail(smtp_user, [recipient], msg.as_string())
+        except Exception as err:
+            print(f"[SMTP ERROR] Failed to send email ({type(err).__name__})")
+        return
+    if os.environ.get('TAKEAWAY_DEV_LOG_EMAILS') == '1':
+        print(f"[DEV EMAIL] To: {recipient} | Subject: {subject}\n{body}")
+
+
 def password_hash(password):
     salt = secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac('sha256', password.encode(), salt.encode(), PASSWORD_ROUNDS).hex()
@@ -289,14 +333,17 @@ def account_router():
 
     def create_verification_code(connection, user_id):
         code = f"{secrets.randbelow(1000000):06d}"
-        expires = time.time() + 86400
+        now = time.time()
+        expires = now + 86400
+        connection.execute('UPDATE email_verifications SET used_at = ? WHERE user_id = ? AND used_at IS NULL',
+                           (now, user_id))
         connection.execute('INSERT INTO email_verifications (user_id, code, expires_at) VALUES (?, ?, ?)',
-                           (user_id, code, expires))
+                           (user_id, _hash_verification_code(user_id, code), expires))
         return code
 
     def create_password_reset_token(connection, user_id):
         token = secrets.token_urlsafe(32)
-        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        token_hash = _hash_token(token)
         expires = time.time() + 3600
         connection.execute('INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?, ?, ?)',
                            (token_hash, user_id, expires))
@@ -310,46 +357,10 @@ def account_router():
             body = f"Click the link below to reset your BiteBox password:\n\n{reset_link}"
         else:
             body = f"Use this reset query on your BiteBox website to reset your password (set TAKEAWAY_WEBSITE_URL for a full link):\n\n{reset_link}"
-        smtp_host = os.environ.get('SMTP_HOST')
-        smtp_port = int(os.environ.get('SMTP_PORT', 587))
-        smtp_user = os.environ.get('SMTP_USER')
-        smtp_pass = os.environ.get('SMTP_PASS')
-        if smtp_host and smtp_user and smtp_pass:
-            import smtplib
-            from email.mime.text import MIMEText
-            msg = MIMEText(body)
-            msg['Subject'] = 'Reset your BiteBox Password'
-            msg['From'] = smtp_user
-            msg['To'] = email
-            try:
-                with smtplib.SMTP(smtp_host, smtp_port) as server:
-                    server.starttls()
-                    server.login(smtp_user, smtp_pass)
-                    server.sendmail(smtp_user, [email], msg.as_string())
-            except Exception as err:
-                print(f"[SMTP ERROR] Failed to send password reset email to {email}: {err}")
-        print(f"[EMAIL DISPATCH] Password reset link {reset_link} sent to {email}")
+        send_email(email, 'Reset your BiteBox Password', body)
 
     def send_verification_email(email, code):
-        smtp_host = os.environ.get('SMTP_HOST')
-        smtp_port = int(os.environ.get('SMTP_PORT', 587))
-        smtp_user = os.environ.get('SMTP_USER')
-        smtp_pass = os.environ.get('SMTP_PASS')
-        if smtp_host and smtp_user and smtp_pass:
-            import smtplib
-            from email.mime.text import MIMEText
-            msg = MIMEText(f"Your BiteBox email verification code is: {code}")
-            msg['Subject'] = 'Your BiteBox Email Verification Code'
-            msg['From'] = smtp_user
-            msg['To'] = email
-            try:
-                with smtplib.SMTP(smtp_host, smtp_port) as server:
-                    server.starttls()
-                    server.login(smtp_user, smtp_pass)
-                    server.sendmail(smtp_user, [email], msg.as_string())
-            except Exception as err:
-                print(f"[SMTP ERROR] Failed to send email to {email}: {err}")
-        print(f"[EMAIL DISPATCH] Verification code {code} sent to {email}")
+        send_email(email, 'Your BiteBox Email Verification Code', f"Your BiteBox email verification code is: {code}")
 
     def create_user(connection, credentials, role):
         username = normalise_username(credentials.username)
@@ -381,11 +392,13 @@ def account_router():
         phone = normalise_phone(body.phone_number)
         validate_password(body.password)
 
-        expected_passcode = os.environ.get('TAKEAWAY_ADMIN_PASSCODE', 'AdminPass123!')
+        expected_passcode = os.environ.get('TAKEAWAY_ADMIN_PASSCODE', '')
+        if not expected_passcode:
+            raise HTTPException(403, 'Administrator passcode has not been configured.')
         if not secrets.compare_digest(body.admin_passcode, expected_passcode):
             raise HTTPException(401, 'Invalid admin passcode.')
 
-        digest = hashlib.sha256(body.token.encode()).hexdigest()
+        digest = _hash_token(body.token)
         now = time.time()
         with closing(connect(request.app.state.database_path)) as connection:
             address = request.client.host if request.client else 'unknown'
@@ -423,52 +436,59 @@ def account_router():
     @router.post('/auth/request-verification-code')
     def request_verification_code(body: RequestCodeRequest, request: Request):
         identifier = body.username_or_email.strip().lower()
+        generic_response = {
+            'sent': True,
+            'message': 'If an unverified account exists for that email or username, a verification code has been sent.',
+        }
         with closing(connect(request.app.state.database_path)) as connection:
             address = request.client.host if request.client else 'unknown'
             throttle(connection, [('request-code:' + identifier, 10), ('request-code:' + address, 30)])
             user = connection.execute('SELECT * FROM users WHERE username = ? OR email = ?', (identifier, identifier)).fetchone()
-            if not user:
-                raise HTTPException(404, 'Account not found. Please check your email address or username.')
-            if user['email_verified']:
-                return {'sent': False, 'verified': True, 'message': 'Email address is already verified. You may sign in.'}
+            if not user or not user['active'] or user['email_verified']:
+                return generic_response
             with connection:
                 code = create_verification_code(connection, user['id'])
             send_verification_email(user['email'], code)
-            return {'sent': True, 'email': user['email'], 'username': user['username'],
-                    'message': f"A verification code has been sent to {user['email']}."}
+            return generic_response
 
     @router.post('/auth/request-password-reset')
     def request_password_reset(body: RequestPasswordResetRequest, request: Request):
         identifier = body.username_or_email.strip().lower()
+        generic_response = {
+            'sent': True,
+            'message': 'If an active account exists for that email/username, a password reset link has been sent to your email.',
+        }
         with closing(connect(request.app.state.database_path)) as connection:
             address = request.client.host if request.client else 'unknown'
             throttle(connection, [('reset-pwd:' + identifier, 10), ('reset-pwd:' + address, 30)])
             user = connection.execute('SELECT * FROM users WHERE username = ? OR email = ?', (identifier, identifier)).fetchone()
             if not user or not user['active']:
-                return {'sent': True, 'message': 'If an active account exists for that email/username, a password reset link has been sent to your email.'}
+                return generic_response
             with connection:
                 token = create_password_reset_token(connection, user['id'])
             send_password_reset_email(user['email'], token)
-            return {'sent': True, 'email': user['email'], 'message': 'If an active account exists for that email/username, a password reset link has been sent to your email.'}
+            return generic_response
 
     @router.post('/auth/confirm-password-reset')
     def confirm_password_reset(body: ConfirmPasswordResetRequest, request: Request):
         validate_password(body.new_password)
-        token_hash = hashlib.sha256(body.token.encode()).hexdigest()
+        token_hash = _hash_token(body.token)
         with closing(connect(request.app.state.database_path)) as connection:
             address = request.client.host if request.client else 'unknown'
             throttle(connection, [('confirm-reset:' + address, 30)])
-            reset_row = connection.execute(
-                """SELECT id, user_id FROM password_resets
-                   WHERE token_hash = ? AND expires_at > ? AND used_at IS NULL""",
-                (token_hash, time.time())).fetchone()
-            if not reset_row:
-                raise HTTPException(400, 'Invalid or expired password reset link.')
-            user = connection.execute('SELECT * FROM users WHERE id = ?', (reset_row['user_id'],)).fetchone()
-            if not user or not user['active']:
-                raise HTTPException(400, 'Invalid request or account inactive.')
             with connection:
-                connection.execute('UPDATE password_resets SET used_at = ? WHERE id = ?', (time.time(), reset_row['id']))
+                connection.execute('BEGIN IMMEDIATE')
+                now = time.time()
+                reset_row = connection.execute(
+                    """SELECT id, user_id FROM password_resets
+                       WHERE token_hash = ? AND expires_at > ? AND used_at IS NULL""",
+                    (token_hash, now)).fetchone()
+                if not reset_row:
+                    raise HTTPException(400, 'Invalid or expired password reset link.')
+                user = connection.execute('SELECT * FROM users WHERE id = ?', (reset_row['user_id'],)).fetchone()
+                if not user or not user['active']:
+                    raise HTTPException(400, 'Invalid request or account inactive.')
+                connection.execute('UPDATE password_resets SET used_at = ? WHERE id = ?', (now, reset_row['id']))
                 connection.execute('UPDATE users SET password_hash = ? WHERE id = ?', (password_hash(body.new_password), user['id']))
                 connection.execute('DELETE FROM sessions WHERE user_id = ?', (user['id'],))
             return {'reset': True, 'message': 'Password has been reset successfully. You may now sign in with your new password.'}
@@ -476,22 +496,27 @@ def account_router():
     @router.post('/auth/verify-email')
     def verify_email(body: VerifyEmailRequest, request: Request):
         identifier = body.username_or_email.strip().lower()
+        code = body.code.strip()
         with closing(connect(request.app.state.database_path)) as connection:
-            user = connection.execute('SELECT * FROM users WHERE username = ? OR email = ?', (identifier, identifier)).fetchone()
-            if not user:
-                raise HTTPException(404, 'Account not found.')
-            if user['email_verified']:
-                return {'verified': True, 'message': 'Email is already verified.'}
-            verification = connection.execute(
-                """SELECT id FROM email_verifications
-                   WHERE user_id = ? AND code = ? AND expires_at > ? AND used_at IS NULL
-                   ORDER BY id DESC""",
-                (user['id'], body.code.strip(), time.time())).fetchone()
-            if not verification:
-                raise HTTPException(400, 'Invalid or expired verification code.')
+            address = request.client.host if request.client else 'unknown'
+            throttle(connection, [('verify-email:' + identifier, 10), ('verify-email:' + address, 30)])
             with connection:
-                connection.execute('UPDATE email_verifications SET used_at = ? WHERE id = ?', (time.time(), verification['id']))
+                connection.execute('BEGIN IMMEDIATE')
+                now = time.time()
+                user = connection.execute('SELECT * FROM users WHERE username = ? OR email = ?', (identifier, identifier)).fetchone()
+                if not user or not user['active'] or user['email_verified']:
+                    raise HTTPException(400, 'Invalid or expired verification code.')
+                hashed_code = _hash_verification_code(user['id'], code)
+                verification = connection.execute(
+                    """SELECT id FROM email_verifications
+                       WHERE user_id = ? AND code = ? AND expires_at > ? AND used_at IS NULL
+                       ORDER BY id DESC""",
+                    (user['id'], hashed_code, now)).fetchone()
+                if not verification:
+                    raise HTTPException(400, 'Invalid or expired verification code.')
+                connection.execute('UPDATE email_verifications SET used_at = ? WHERE id = ?', (now, verification['id']))
                 connection.execute('UPDATE users SET email_verified = 1 WHERE id = ?', (user['id'],))
+                connection.execute('DELETE FROM login_attempts WHERE bucket = ?', ('verify-email:' + identifier,))
             return {'verified': True, 'message': 'Email verified successfully. You may now sign in.'}
 
     def login_account(credentials: LoginRequest, request: Request, expected_role=None):
@@ -506,7 +531,7 @@ def account_router():
             if not user['email_verified']:
                 raise HTTPException(401, 'Email not verified. Please verify your email before signing in.')
             if expected_role and user['role'] != expected_role:
-                role_name = 'customer' if expected_role == 'customer' else 'administrator'
+                role_name = {'customer': 'customer', 'staff': 'staff', 'admin': 'administrator'}[expected_role]
                 raise HTTPException(403, f'This sign-in is for {role_name} accounts only.')
             token = secrets.token_urlsafe(32)
             expires = time.time() + SESSION_SECONDS
@@ -514,7 +539,7 @@ def account_router():
                 connection.execute('DELETE FROM sessions WHERE expires_at <= ?', (time.time(),))
                 connection.execute('DELETE FROM login_attempts WHERE bucket = ?', ('user:' + identifier,))
                 connection.execute('INSERT INTO sessions VALUES (?, ?, ?)',
-                                   (hashlib.sha256(token.encode()).hexdigest(), user['id'], expires))
+                                   (_hash_token(token), user['id'], expires))
             return {'token': token, 'expires_at': expires, 'user': public_user(user)}
 
     @router.post('/auth/login')
@@ -525,6 +550,10 @@ def account_router():
     @router.post('/auth/customer-login')
     def customer_login(credentials: LoginRequest, request: Request):
         return login_account(credentials, request, expected_role='customer')
+
+    @router.post('/auth/staff-login')
+    def staff_login(credentials: LoginRequest, request: Request):
+        return login_account(credentials, request, expected_role='staff')
 
     @router.post('/auth/admin-login')
     def admin_login(credentials: LoginRequest, request: Request):
@@ -538,21 +567,23 @@ def account_router():
     def delete_own_account(request: Request, user=Depends(require_account)):
         with closing(connect(request.app.state.database_path)) as connection, connection:
             connection.execute('BEGIN IMMEDIATE')
-            if user['role'] == 'admin':
+            current = connection.execute('SELECT role FROM users WHERE id = ?', (user['id'],)).fetchone()
+            if not current:
+                raise HTTPException(404, 'Account not found.')
+            if current['role'] == 'admin':
                 admin_count = connection.execute("SELECT COUNT(*) FROM users WHERE role = 'admin'").fetchone()[0]
                 if admin_count <= 1:
                     raise HTTPException(409, 'Cannot delete the sole administrator account.')
-            connection.execute('DELETE FROM sessions WHERE user_id = ?', (user['id'],))
-            connection.execute('DELETE FROM email_verifications WHERE user_id = ?', (user['id'],))
-            connection.execute('DELETE FROM users WHERE id = ?', (user['id'],))
+            _delete_user_records(connection, user['id'])
         return {'deleted': True, 'message': 'Account deleted successfully.'}
 
     @router.post('/auth/logout')
     def logout(request: Request):
         authorization = request.headers.get('Authorization', '')
-        token = authorization.partition(' ')[2]
-        with closing(connect(request.app.state.database_path)) as connection, connection:
-            connection.execute('DELETE FROM sessions WHERE token_hash = ?', (hashlib.sha256(token.encode()).hexdigest(),))
+        scheme, _, token = authorization.partition(' ')
+        if scheme.lower() == 'bearer' and token and len(token) <= 128:
+            with closing(connect(request.app.state.database_path)) as connection, connection:
+                connection.execute('DELETE FROM sessions WHERE token_hash = ?', (_hash_token(token),))
         return {'signed_out': True}
 
     @router.post('/auth/password')
@@ -588,9 +619,7 @@ def account_router():
                 raise HTTPException(404, 'Account not found.')
             if target['role'] == 'admin':
                 raise HTTPException(409, 'Administrator accounts cannot be deleted here.')
-            connection.execute('DELETE FROM sessions WHERE user_id = ?', (user_id,))
-            connection.execute('DELETE FROM email_verifications WHERE user_id = ?', (user_id,))
-            connection.execute('DELETE FROM users WHERE id = ?', (user_id,))
+            _delete_user_records(connection, user_id)
         return {'deleted': True, 'id': user_id}
 
     @router.patch('/admin/users/{user_id}', dependencies=[Depends(require_admin)])

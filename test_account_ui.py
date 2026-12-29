@@ -1,5 +1,6 @@
 """Exercise account controls through the rendered website and real API routes."""
 import os
+import re
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,6 +20,14 @@ ADMIN_PASSCODE = 'AdminPass123!'
 
 
 class AccountWebsiteTests(unittest.TestCase):
+    def latest_verification_code(self, email):
+        for recipient, subject, body in reversed(self.sent_emails):
+            if recipient == email and 'Verification' in subject:
+                match = re.search(r'\b(\d{6})\b', body)
+                if match:
+                    return match.group(1)
+        self.fail(f'No verification code sent to {email}')
+
     def test_admin_invitation_registration_and_login(self):
         self.login('owner')
         self.click('Create admin invitation')
@@ -37,8 +46,7 @@ class AccountWebsiteTests(unittest.TestCase):
         self.fill('Admin password', PASSWORD)
         self.fill('Confirm admin password', PASSWORD)
         self.click('Create administrator account')
-        with closing(connect(self.client.app.state.database_path)) as connection:
-            code = connection.execute('SELECT code FROM email_verifications ORDER BY id DESC LIMIT 1').fetchone()[0]
+        code = self.latest_verification_code('newadmin@example.com')
         self.fill('Verification code', code)
         self.click('Verify Email')
         self.assertTrue(any('verified' in notice.value.lower() for notice in self.app.success))
@@ -62,8 +70,7 @@ class AccountWebsiteTests(unittest.TestCase):
         self.fill('Admin password', PASSWORD)
         self.fill('Confirm admin password', PASSWORD)
         self.click('Create administrator account')
-        with closing(connect(self.client.app.state.database_path)) as connection:
-            code = connection.execute('SELECT code FROM email_verifications ORDER BY id DESC LIMIT 1').fetchone()[0]
+        code = self.latest_verification_code('secondadmin@example.com')
         self.fill('Verification code', code)
         self.click('Verify Email')
         self.login('secondadmin')
@@ -86,8 +93,7 @@ class AccountWebsiteTests(unittest.TestCase):
         self.assertIn('email', self.app.error[0].value.lower())
         self.fill('Email address', 'valid@example.com')
         self.click('Create account')
-        with closing(connect(self.client.app.state.database_path)) as connection:
-            code = connection.execute('SELECT code FROM email_verifications ORDER BY id DESC LIMIT 1').fetchone()[0]
+        code = self.latest_verification_code('valid@example.com')
         self.fill('Verification code', code)
         self.click('Verify Email')
         self.login('validuser')
@@ -113,8 +119,7 @@ class AccountWebsiteTests(unittest.TestCase):
         self.fill('Admin username', 'correctedadmin')
         self.fill('Email address', 'correctedadmin@example.com')
         self.click('Create administrator account')
-        with closing(connect(self.client.app.state.database_path)) as connection:
-            code = connection.execute('SELECT code FROM email_verifications ORDER BY id DESC LIMIT 1').fetchone()[0]
+        code = self.latest_verification_code('correctedadmin@example.com')
         self.fill('Verification code', code)
         self.click('Verify Email')
         self.login('correctedadmin')
@@ -128,6 +133,8 @@ class AccountWebsiteTests(unittest.TestCase):
         self.assertFalse(any('admin_invite=' in code.value for code in self.app.code))
 
     def setUp(self):
+        self.sent_emails = []
+        self.enterContext(patch('accounts.send_email', side_effect=lambda *args: self.sent_emails.append(args)))
         self.enterContext(patch.dict(os.environ, {
             'TAKEAWAY_ADMIN_USERNAME': 'owner',
             'TAKEAWAY_ADMIN_PASSWORD': PASSWORD,
@@ -156,16 +163,26 @@ class AccountWebsiteTests(unittest.TestCase):
         if not ('account_page' in self.app.session_state and self.app.session_state['account_page']):
             self.app.button(key='open_account').click().run()
 
+    def select_sign_in_tab(self, option, role):
+        if self.app.session_state.get('sign_in_role') != role or self.app.session_state.get('sign_in_role_selector') != option:
+            self.app.session_state['sign_in_role_selector'] = option
+            self.app.session_state['sign_in_role'] = role
+            self.app.run()
+
     def login(self, username, password=PASSWORD):
         self.open_account()
         if username in {'owner', 'invitedadmin', 'secondadmin', 'correctedadmin'}:
-            self.app.session_state['sign_in_role_selector'] = 'Administrator Sign In'
-            self.app.session_state['sign_in_role'] = 'admin'
-            self.app.run()
+            self.select_sign_in_tab('Administrator Sign In', 'admin')
             self.fill('Admin username or email', username)
             self.fill('Admin password', password)
             self.click('Sign in as Administrator')
+        elif username == 'helper':
+            self.select_sign_in_tab('Staff Sign In', 'staff')
+            self.fill('Staff username or email', username)
+            self.fill('Staff password', password)
+            self.click('Sign in as Staff')
         else:
+            self.select_sign_in_tab('Customer Sign In', 'customer')
             self.fill('Account username or email', username)
             self.fill('Account password', password)
             self.click('Sign in')
@@ -173,6 +190,7 @@ class AccountWebsiteTests(unittest.TestCase):
     def open_registration(self):
         self.open_account()
         if self.app.session_state['account_page'] != 'register':
+            self.select_sign_in_tab('Customer Sign In', 'customer')
             self.click("Don't have an account? Create a customer account")
 
     def register(self, username):
@@ -185,8 +203,7 @@ class AccountWebsiteTests(unittest.TestCase):
         self.fill('Choose a password', PASSWORD)
         self.fill('Confirm password', PASSWORD)
         self.click('Create account')
-        with closing(connect(self.client.app.state.database_path)) as connection:
-            code = connection.execute('SELECT code FROM email_verifications ORDER BY id DESC LIMIT 1').fetchone()[0]
+        code = self.latest_verification_code(f'{username}@example.com')
         self.fill('Verification code', code)
         self.click('Verify Email')
 
@@ -229,10 +246,7 @@ class AccountWebsiteTests(unittest.TestCase):
         self.fill('Temporary staff password', PASSWORD)
         self.fill('Confirm staff password', PASSWORD)
         self.click('Create staff account')
-        users = self.client.get('/admin/users', headers={'Authorization': 'Bearer ' + self.app.session_state['account_session']['token']}).json()
-        helper_user = next(u for u in users if u['username'] == 'helper')
-        with closing(connect(self.client.app.state.database_path)) as connection:
-            vcode = connection.execute('SELECT code FROM email_verifications WHERE user_id = ?', (helper_user['id'],)).fetchone()[0]
+        vcode = self.latest_verification_code('helper@example.com')
         self.client.post('/auth/verify-email', json={'username_or_email': 'helper', 'code': vcode})
         self.click('Disable helper')
         self.assertEqual(self.client.post('/auth/login', json={'username': 'helper', 'password': PASSWORD}).status_code, 401)
@@ -241,6 +255,8 @@ class AccountWebsiteTests(unittest.TestCase):
         self.open_account()
         self.click('Sign out')
         self.login('helper')
+        self.assertIn('account_session', self.app.session_state)
+        self.assertEqual(self.app.session_state['account_session']['user']['role'], 'staff')
         self.assertFalse(any(button.label == 'Create staff account' for button in self.app.button))
         self.click('🍔 BiteBox')
         self.click('Kitchen controls')
@@ -312,8 +328,7 @@ class AccountWebsiteTests(unittest.TestCase):
         self.assertTrue(any('verify your email' in notice.value.lower() for notice in self.app.success))
 
         # Can now enter code and verify
-        with closing(connect(self.client.app.state.database_path)) as connection:
-            code = connection.execute('SELECT code FROM email_verifications ORDER BY id DESC LIMIT 1').fetchone()[0]
+        code = self.latest_verification_code('unverified@example.com')
         self.fill('Verification code', code)
         self.click('Verify Email')
         self.login('unverified')
@@ -341,8 +356,7 @@ class AccountWebsiteTests(unittest.TestCase):
         self.click('Send code')
         self.assertEqual(self.app.session_state['verification_step'], 'enter_code')
 
-        with closing(connect(self.client.app.state.database_path)) as connection:
-            code = connection.execute('SELECT code FROM email_verifications ORDER BY id DESC LIMIT 1').fetchone()[0]
+        code = self.latest_verification_code('resender@example.com')
         self.fill('Verification code', code)
         self.click('Verify Email')
         self.login('resender')
@@ -377,13 +391,19 @@ class AccountWebsiteTests(unittest.TestCase):
         self.app.button(key='open_admin_login').click().run()
         self.assertEqual(self.app.session_state['sign_in_role'], 'admin')
 
-        # Register a customer to test access restriction on the Admin form
+        # Register a customer to test access restriction on the Staff and Admin forms
         self.register('customer1')
-        self.open_account()
-        self.click('Sign out')
+
+        # Try signing in with customer credentials into Staff portal
+        self.select_sign_in_tab('Staff Sign In', 'staff')
+        self.fill('Staff username or email', 'customer1')
+        self.fill('Staff password', PASSWORD)
+        self.click('Sign in as Staff')
+        self.assertTrue(any('staff accounts only' in err.value.lower() for err in self.app.error))
+        self.assertNotIn('account_session', self.app.session_state)
 
         # Try signing in with customer credentials into Admin portal
-        self.app.button(key='open_admin_login').click().run()
+        self.select_sign_in_tab('Administrator Sign In', 'admin')
         self.fill('Admin username or email', 'customer1')
         self.fill('Admin password', PASSWORD)
         self.click('Sign in as Administrator')
