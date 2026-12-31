@@ -67,6 +67,40 @@ class WebClientRetryTests(unittest.TestCase):
         self.assertEqual(result[0]["name"], "Cheeseburger")
         remote_request.assert_not_called()
 
+    @patch("web_client.httpx.request")
+    def test_request_api_reads_api_url_dynamically(self, request):
+        ready = Mock(status_code=200, is_error=False)
+        ready.json.return_value = {"status": "ok"}
+        request.return_value = ready
+
+        with patch.dict(os.environ, {"TAKEAWAY_API_URL": "https://api.example.com/"}):
+            result = web_client.request_api("GET", "/health")
+
+        self.assertEqual(result, {"status": "ok"})
+        request.assert_called_once_with("GET", "https://api.example.com/health", timeout=10)
+
+    def test_load_streamlit_secrets_respects_existing_env_and_allowlist(self):
+        class BrokenSecrets:
+            def get(self, key):
+                if key == "SMTP_PASS":
+                    raise RuntimeError("secrets unavailable")
+                return {
+                    "TAKEAWAY_API_URL": "https://api.example.com",
+                    "TAKEAWAY_TEMPORARY_DEMO": "1",
+                    "SMTP_HOST": "   ",
+                    "UNRELATED_KEY": "should-not-copy",
+                }.get(key)
+
+        environ = {"TAKEAWAY_TEMPORARY_DEMO": "0"}
+        loaded = web_client.load_streamlit_secrets(BrokenSecrets(), environ=environ)
+
+        self.assertEqual(loaded, ["TAKEAWAY_API_URL"])
+        self.assertEqual(environ["TAKEAWAY_API_URL"], "https://api.example.com")
+        self.assertEqual(environ["TAKEAWAY_TEMPORARY_DEMO"], "0")
+        self.assertNotIn("SMTP_HOST", environ)
+        self.assertNotIn("SMTP_PASS", environ)
+        self.assertNotIn("UNRELATED_KEY", environ)
+
 
 if __name__ == "__main__":
     unittest.main()
