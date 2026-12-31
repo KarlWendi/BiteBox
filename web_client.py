@@ -3,7 +3,48 @@ import os
 import time
 import httpx
 
-API_URL = os.environ.get("TAKEAWAY_API_URL", "http://127.0.0.1:8000").rstrip("/")
+STREAMLIT_SECRET_KEYS = (
+    "TAKEAWAY_API_URL",
+    "TAKEAWAY_WEBSITE_URL",
+    "TAKEAWAY_DATABASE_PATH",
+    "TAKEAWAY_TEMPORARY_DEMO",
+    "TAKEAWAY_STAFF_USERNAME",
+    "TAKEAWAY_STAFF_PASSWORD",
+    "TAKEAWAY_ADMIN_USERNAME",
+    "TAKEAWAY_ADMIN_PASSWORD",
+    "TAKEAWAY_ADMIN_PASSCODE",
+    "SMTP_HOST",
+    "SMTP_PORT",
+    "SMTP_USER",
+    "SMTP_PASS",
+    "TAKEAWAY_DEV_LOG_EMAILS",
+)
+
+
+def api_url():
+    """Read TAKEAWAY_API_URL dynamically so Streamlit secrets or .env loaded after import take effect."""
+    return os.environ.get("TAKEAWAY_API_URL", "http://127.0.0.1:8000").rstrip("/")
+
+
+def load_streamlit_secrets(secrets, environ=None):
+    """Copy allow-listed non-empty Streamlit secrets without overwriting existing env vars."""
+    target = os.environ if environ is None else environ
+    loaded = []
+    for key in STREAMLIT_SECRET_KEYS:
+        try:
+            value = secrets.get(key)
+        except Exception:
+            value = None
+        if value is None:
+            continue
+        text = str(value).strip()
+        if text and key not in target:
+            target[key] = text
+            loaded.append(key)
+    return loaded
+
+
+API_URL = api_url()
 READ_ATTEMPTS = 12
 READ_RETRY_SECONDS = 5
 TEMPORARY_STATUS_CODES = {502, 503, 504}
@@ -20,10 +61,11 @@ def request_api(method, path, **kwargs):
         return _response_data(_request_embedded(method, path, **kwargs))
 
     attempts = READ_ATTEMPTS if method == "GET" else 1
+    base_url = api_url()
 
     for attempt in range(attempts):
         try:
-            response = httpx.request(method, API_URL + path, timeout=10, **kwargs)
+            response = httpx.request(method, base_url + path, timeout=10, **kwargs)
         except httpx.RequestError as error:
             if method == "GET" and attempt < attempts - 1:
                 time.sleep(READ_RETRY_SECONDS)
