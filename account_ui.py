@@ -437,9 +437,38 @@ def show_registration():
                     st.rerun()
 
 
+def show_email_status():
+    st.subheader('Email delivery')
+    try:
+        status = web_client.request_api('GET', '/admin/email-status', headers=account_headers())
+    except APIError as error:
+        st.error(str(error))
+        return
+    if status.get('port_error'):
+        st.warning(f"Email delivery is misconfigured: {status['port_error']}")
+        return
+    if not status.get('configured'):
+        missing = ', '.join(status.get('missing') or [])
+        st.warning(f'Email delivery (SMTP) is not configured (missing: {missing}). Verification and password-reset emails will not be sent until these are set.')
+        return
+    mode = 'SSL' if status.get('use_ssl') else 'STARTTLS'
+    st.success(f"Email delivery (SMTP) is configured on port {status.get('port')} ({mode}).")
+    if st.button('Send test email to me', key='send_admin_test_email'):
+        try:
+            result = web_client.request_api('POST', '/admin/test-email', headers=account_headers())
+        except APIError as error:
+            st.error(str(error))
+        else:
+            if result.get('sent'):
+                st.success('Test email sent to your admin email address.')
+            else:
+                st.error(f"Test email failed ({result.get('error') or 'unknown error'}). Check your SMTP settings and server logs.")
+
+
 def show_admin():
     with st.expander('Administrator controls', expanded=True):
         show_invitations()
+        show_email_status()
         try:
             users = web_client.request_api('GET', '/admin/users', headers=account_headers())
             menu = web_client.request_api('GET', '/menu')

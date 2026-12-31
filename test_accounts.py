@@ -461,3 +461,107 @@ class AccountTests(unittest.TestCase):
                 range(2),
             ))
         self.assertEqual(sorted(results), [200, 400])
+
+    def test_admin_email_status_and_test_email_endpoints(self):
+        self.register('customer')
+        customer = self.login('customer')
+        for headers, expected in [({}, 401), (customer, 403)]:
+            self.assertEqual(self.client.get('/admin/email-status', headers=headers).status_code, expected)
+            self.assertEqual(self.client.post('/admin/test-email', headers=headers).status_code, expected)
+
+        with patch.dict(os.environ, {'SMTP_HOST': '', 'SMTP_USER': '', 'SMTP_PASS': '', 'SMTP_PORT': ''}):
+            status = self.client.get('/admin/email-status', headers=self.admin)
+        self.assertEqual(status.status_code, 200)
+        self.assertFalse(status.json()['configured'])
+        self.assertEqual(status.json()['missing'], ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS'])
+        self.assertEqual(status.json()['port'], 587)
+
+        with patch.dict(os.environ, {
+            'SMTP_HOST': 'smtp.secret.internal',
+            'SMTP_USER': 'secret-user',
+            'SMTP_PASS': 'secret-pass',
+            'SMTP_FROM': 'noreply@bitebox.example',
+            'SMTP_PORT': '465',
+        }):
+            status = self.client.get('/admin/email-status', headers=self.admin)
+        payload = status.json()
+        self.assertTrue(payload['configured'])
+        self.assertTrue(payload['use_ssl'])
+        self.assertTrue(payload['custom_sender'])
+        self.assertNotIn('secret', str(payload))
+
+        test_res = self.client.post('/admin/test-email', headers=self.admin)
+        self.assertEqual(test_res.status_code, 200)
+        self.assertTrue(test_res.json()['sent'])
+        self.assertEqual(self.sent_emails[-1][0], 'owner@example.com')
+
+
+class SmtpTests(unittest.TestCase):
+    def test_send_email_supports_starttls_ssl_custom_from_and_bad_ports(self):
+        import io
+        import smtplib
+        from contextlib import redirect_stdout
+        from unittest.mock import MagicMock
+        from accounts import SMTP_TIMEOUT_SECONDS, send_email
+
+        starttls_server = MagicMock()
+        starttls_ctx = MagicMock()
+        starttls_ctx.__enter__.return_value = starttls_server
+        with patch.dict(os.environ, {
+            'SMTP_HOST': 'smtp.example.com',
+            'SMTP_PORT': '',
+            'SMTP_USER': 'apikey',
+            'SMTP_PASS': 'secret-pass',
+            'SMTP_FROM': 'noreply@bitebox.example',
+        }):
+            with patch.object(smtplib, 'SMTP', return_value=starttls_ctx) as smtp_cls:
+                result = send_email('alice@example.com', 'Verify', 'Code 123456')
+        self.assertEqual(result, {'sent': True, 'error': None})
+        smtp_cls.assert_called_once_with('smtp.example.com', 587, timeout=SMTP_TIMEOUT_SECONDS)
+        starttls_server.starttls.assert_called_once()
+        starttls_server.login.assert_called_once_with('apikey', 'secret-pass')
+        sent_from, sent_to, raw_msg = starttls_server.sendmail.call_args.args
+        self.assertEqual(sent_from, 'noreply@bitebox.example')
+        self.assertEqual(sent_to, ['alice@example.com'])
+        self.assertIn('From: noreply@bitebox.example', raw_msg)
+
+        ssl_server = MagicMock()
+        ssl_ctx = MagicMock()
+        ssl_ctx.__enter__.return_value = ssl_server
+        with patch.dict(os.environ, {
+            'SMTP_HOST': 'smtp.example.com',
+            'SMTP_PORT': '465',
+            'SMTP_USER': 'mailer@bitebox.example',
+            'SMTP_PASS': 'secret-pass',
+            'SMTP_FROM': '',
+        }):
+            with patch.object(smtplib, 'SMTP_SSL', return_value=ssl_ctx) as ssl_cls:
+                result = send_email('bob@example.com', 'Reset', 'Token')
+        self.assertEqual(result, {'sent': True, 'error': None})
+        ssl_cls.assert_called_once_with('smtp.example.com', 465, timeout=SMTP_TIMEOUT_SECONDS)
+        ssl_server.starttls.assert_not_called()
+        ssl_server.sendmail.assert_called_once()
+
+        with patch.dict(os.environ, {
+            'SMTP_HOST': 'smtp.example.com',
+            'SMTP_PORT': 'not-a-number',
+            'SMTP_USER': 'mailer@bitebox.example',
+            'SMTP_PASS': 'secret-pass',
+        }):
+            invalid = send_email('bob@example.com', 'Test', 'Body')
+        self.assertFalse(invalid['sent'])
+        self.assertIn('SMTP_PORT', invalid['error'])
+
+        buf = io.StringIO()
+        with patch.dict(os.environ, {
+            'SMTP_HOST': 'smtp.example.com',
+            'SMTP_PORT': '587',
+            'SMTP_USER': 'mailer@bitebox.example',
+            'SMTP_PASS': 'super-secret-password',
+        }):
+            with patch.object(smtplib, 'SMTP', side_effect=smtplib.SMTPAuthenticationError(535, b'bad auth')):
+                with redirect_stdout(buf):
+                    failed = send_email('bob@example.com', 'Test', 'Sensitive 987654')
+        self.assertEqual(failed, {'sent': False, 'error': 'SMTPAuthenticationError'})
+        self.assertNotIn('987654', buf.getvalue())
+        self.assertNotIn('super-secret-password', buf.getvalue())

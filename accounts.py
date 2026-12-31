@@ -35,29 +35,79 @@ def _delete_user_records(connection, user_id):
     connection.execute('DELETE FROM users WHERE id = ?', (user_id,))
 
 
+SMTP_TIMEOUT_SECONDS = 10
+
+
+def smtp_config():
+    """Read SMTP settings safely without exposing secret values."""
+    host = os.environ.get('SMTP_HOST', '').strip()
+    user = os.environ.get('SMTP_USER', '').strip()
+    password = os.environ.get('SMTP_PASS', '').strip()
+    sender = os.environ.get('SMTP_FROM', '').strip() or user
+    raw_port = os.environ.get('SMTP_PORT', '').strip()
+    port_error = None
+    if not raw_port:
+        port = 587
+    else:
+        try:
+            port = int(raw_port)
+        except ValueError:
+            port = None
+            port_error = 'SMTP_PORT must be a whole number.'
+        else:
+            if not (1 <= port <= 65535):
+                port = None
+                port_error = 'SMTP_PORT must be between 1 and 65535.'
+    missing = [
+        name for name, value in (('SMTP_HOST', host), ('SMTP_USER', user), ('SMTP_PASS', password))
+        if not value
+    ]
+    return {
+        'host': host,
+        'port': port,
+        'port_error': port_error,
+        'user': user,
+        'password': password,
+        'sender': sender,
+        'use_ssl': port == 465,
+        'missing': missing,
+        'configured': not missing and port is not None,
+    }
+
+
 def send_email(recipient, subject, body):
     """Send email via SMTP when configured; never print secrets to production logs."""
-    smtp_host = os.environ.get('SMTP_HOST')
-    smtp_port = int(os.environ.get('SMTP_PORT', 587))
-    smtp_user = os.environ.get('SMTP_USER')
-    smtp_pass = os.environ.get('SMTP_PASS')
-    if smtp_host and smtp_user and smtp_pass:
-        import smtplib
-        from email.mime.text import MIMEText
-        msg = MIMEText(body)
-        msg['Subject'] = subject
-        msg['From'] = smtp_user
-        msg['To'] = recipient
-        try:
-            with smtplib.SMTP(smtp_host, smtp_port) as server:
+    config = smtp_config()
+    if config['port_error']:
+        print('[SMTP ERROR] Invalid SMTP_PORT setting')
+        return {'sent': False, 'error': config['port_error']}
+    if config['missing']:
+        if os.environ.get('TAKEAWAY_DEV_LOG_EMAILS') == '1':
+            print(f"[DEV EMAIL] To: {recipient} | Subject: {subject}\n{body}")
+        return {'sent': False, 'error': 'SMTP is not configured.'}
+
+    import smtplib
+    from email.mime.text import MIMEText
+
+    msg = MIMEText(body)
+    msg['Subject'] = subject
+    msg['From'] = config['sender']
+    msg['To'] = recipient
+    try:
+        if config['use_ssl']:
+            with smtplib.SMTP_SSL(config['host'], config['port'], timeout=SMTP_TIMEOUT_SECONDS) as server:
+                server.login(config['user'], config['password'])
+                server.sendmail(config['sender'], [recipient], msg.as_string())
+        else:
+            with smtplib.SMTP(config['host'], config['port'], timeout=SMTP_TIMEOUT_SECONDS) as server:
                 server.starttls()
-                server.login(smtp_user, smtp_pass)
-                server.sendmail(smtp_user, [recipient], msg.as_string())
-        except Exception as err:
-            print(f"[SMTP ERROR] Failed to send email ({type(err).__name__})")
-        return
-    if os.environ.get('TAKEAWAY_DEV_LOG_EMAILS') == '1':
-        print(f"[DEV EMAIL] To: {recipient} | Subject: {subject}\n{body}")
+                server.login(config['user'], config['password'])
+                server.sendmail(config['sender'], [recipient], msg.as_string())
+    except Exception as err:
+        error_type = type(err).__name__
+        print(f"[SMTP ERROR] Failed to send email ({error_type})")
+        return {'sent': False, 'error': error_type}
+    return {'sent': True, 'error': None}
 
 
 def password_hash(password):
@@ -647,5 +697,30 @@ def account_router():
             if not result.rowcount:
                 raise HTTPException(404, 'Menu item not found.')
         return {'id': item_id, 'stock': body.stock}
+
+    @router.get('/admin/email-status', dependencies=[Depends(require_admin)])
+    def email_status():
+        config = smtp_config()
+        return {
+            'configured': config['configured'],
+            'missing': config['missing'],
+            'port': config['port'],
+            'port_error': config['port_error'],
+            'use_ssl': config['use_ssl'],
+            'custom_sender': bool(os.environ.get('SMTP_FROM', '').strip()),
+        }
+
+    @router.post('/admin/test-email')
+    def test_email(request: Request, user=Depends(require_admin)):
+        with closing(connect(request.app.state.database_path)) as connection:
+            throttle(connection, [('test-email:' + str(user['id']), 10)])
+        result = send_email(
+            user['email'],
+            'BiteBox SMTP Test Email',
+            'Your BiteBox SMTP email settings are working.',
+        )
+        if isinstance(result, dict):
+            return {'sent': bool(result.get('sent')), 'error': result.get('error')}
+        return {'sent': True, 'error': None}
 
     return router

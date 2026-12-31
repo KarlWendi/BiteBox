@@ -38,7 +38,7 @@ Before the first startup with accounts enabled, set these secret environment var
 - `TAKEAWAY_ADMIN_USERNAME`: your chosen administrator username.
 - `TAKEAWAY_ADMIN_PASSWORD`: a unique password of 16–128 characters.
 - `TAKEAWAY_ADMIN_PASSCODE`: a secret passcode required to accept administrator invitations (fails closed with HTTP 403 if unset).
-- `SMTP_HOST`, `SMTP_PORT` (default `587`), `SMTP_USER`, `SMTP_PASS`: optional SMTP credentials for sending email verification codes and password-reset links. For local development only, `TAKEAWAY_DEV_LOG_EMAILS=1` logs outgoing emails to stdout when SMTP is not configured.
+- `SMTP_HOST`, `SMTP_PORT` (default `587` STARTTLS; `465` uses SSL), `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` (optional verified sender; defaults to `SMTP_USER`): SMTP credentials for sending email verification codes and password-reset links. Administrators can verify configuration and send a test email inside **Administrator controls → Email delivery**. For local development only, `TAKEAWAY_DEV_LOG_EMAILS=1` logs outgoing emails to stdout when SMTP is not configured.
 
 For embedded demo mode (`TAKEAWAY_TEMPORARY_DEMO=1`), set them on the website service. For a separate API, set them on the API service. Deploy the updated website and API together. There is no default admin password or passcode, and public registration always creates a customer.
 
